@@ -18,7 +18,9 @@ E:\Warranty Management System\
 │   ├── PSE.G102_Chuong4_KienTrucPhanMem.docx
 │   ├── PSE.G102_SAD_KienTrucHeThong.docx
 │   ├── PSE.G102_QuyTacDatTen_NamingStandard.docx
-│   └── PSE.G102_ThietKeLuongDuLieu_DataFlowSpec.docx
+│   ├── PSE.G102_ThietKeLuongDuLieu_DataFlowSpec.docx
+│   ├── PSE.G102_TestPlan_KeHoachVaKichBanKiemThu.docx   # Kế hoạch & kịch bản kiểm thử (Mục 5.3)
+│   └── PSE.G102_RTM_MaTranTruyVet.xlsx                  # Ma trận truy vết yêu cầu - ca kiểm thử (TB.09)
 ├── src/                                   # Mã nguồn kiến trúc khung (Clean Layered Architecture)
 │   ├── warranty_app/                       # FastAPI: tiếp nhận phiếu và API cổng tra cứu
 │   └── warranty_core/
