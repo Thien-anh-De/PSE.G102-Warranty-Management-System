@@ -10,6 +10,7 @@ from src.warranty_core import (
     DefectOrigin,
     Device,
     IntakeType,
+    InventoryService,
     RepairService,
     SignedPartItem,
     TicketStatus,
@@ -28,6 +29,20 @@ def seed_portal_demo_data(container: AppContainer) -> List[Tuple[str, str, str]]
         user_id="USR_TECH_01", username="demo_technician", password_hash="demo_only",
         full_name="Kỹ thuật viên minh họa", role=UserRole.TECHNICIAN,
     )
+    repo.users["USR_TECH_02"] = User(
+        user_id="USR_TECH_02", username="demo_technician_2", password_hash="demo_only",
+        full_name="Kỹ thuật viên minh họa 02", role=UserRole.TECHNICIAN,
+    )
+    inventory_service = InventoryService(repo, container.clock_service)
+    if not repo.find_part_by_code("DEMO-SSD-512"):
+        inventory_service.register_part(
+            admin_user_id="USR_ADMIN_01",
+            part_code="DEMO-SSD-512",
+            part_name="SSD NVMe 512GB (dữ liệu minh họa)",
+            unit="cái",
+            initial_stock=20,
+            minimum_threshold=5,
+        )
     warranty_service = WarrantyService(repo, container.clock_service)
     repair_service = RepairService(repo, container.clock_service)
     samples = [
@@ -106,6 +121,8 @@ def main() -> None:
     print("\nCHẾ ĐỘ MINH HỌA — chỉ có dữ liệu giả, mất khi dừng ứng dụng.")
     for ticket_id, secret_code, status in lookups:
         print(f"{ticket_id} | {secret_code} | {status}")
+    for part in dependencies.container.repository.list_parts():
+        print(f"Linh kiện minh họa: {part.part_id} | {part.part_code} | tồn {part.stock_quantity}")
     print(f"Mở http://{args.host}:{args.port}\n")
     uvicorn.run(app, host=args.host, port=args.port)
 

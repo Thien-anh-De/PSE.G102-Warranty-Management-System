@@ -1,5 +1,5 @@
 from abc import ABC, abstractmethod
-from datetime import datetime, date, timezone
+from datetime import datetime, date, timezone, timedelta
 
 class IClockService(ABC):
     @abstractmethod
@@ -16,6 +16,18 @@ class SystemClockService(IClockService):
 
     def today(self) -> date:
         return datetime.now(timezone.utc).date()
+
+
+class VietnamClockService(IClockService):
+    """System clock using the project's Vietnam business timezone."""
+
+    _timezone = timezone(timedelta(hours=7))
+
+    def now(self) -> datetime:
+        return datetime.now(self._timezone)
+
+    def today(self) -> date:
+        return datetime.now(self._timezone).date()
 
 class SimulatedClockService(IClockService):
     def __init__(self, current_time: datetime):
