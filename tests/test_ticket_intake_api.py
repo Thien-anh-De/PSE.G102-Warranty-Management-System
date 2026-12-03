@@ -46,6 +46,7 @@ def test_health_check(client):
     assert response.json()["status"] == "ok"
 
 
+# TC_TKT_01
 def test_create_ticket_hold_for_repair_success(client):
     response = client.post("/api/v1/tickets", json=valid_hold_payload())
     assert response.status_code == 201
@@ -67,6 +68,7 @@ def test_create_ticket_same_day_success(client):
     assert response.json()["intake_type"] == "SAME_DAY"
 
 
+# TC_TKT_02
 def test_create_ticket_hold_for_repair_missing_signed_parts_rejected(client):
     payload = valid_hold_payload()
     payload["signed_parts"] = []
@@ -75,6 +77,7 @@ def test_create_ticket_hold_for_repair_missing_signed_parts_rejected(client):
     assert "requires inspection and signing of components" in response.json()["detail"]
 
 
+# TC_TKT_03
 def test_create_ticket_hold_for_repair_missing_signature_rejected(client):
     payload = valid_hold_payload()
     payload["customer_signature_confirmed"] = False
