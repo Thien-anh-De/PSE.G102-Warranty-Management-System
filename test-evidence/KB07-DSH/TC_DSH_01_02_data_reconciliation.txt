@@ -1,0 +1,628 @@
+=== TC_DSH_01 & TC_DSH_02: DOI CHIEU SO LIEU GOC (IN-MEMORY) VOI DASHBOARD ===
+1. [TC_DSH_01] Dem doc lap du lieu goc (repo.tickets): Tong = 72
+   - Phan bo theo trang thai (Raw):
+     * CANCELLED               : 8
+     * PENDING_ASSIGNMENT      : 8
+     * RECEIVED                : 8
+     * RETURNED                : 8
+     * UNDER_INSPECTION        : 8
+     * UNDER_REPAIR            : 8
+     * WAITING_FOR_PARTS       : 8
+     * WAITING_FOR_RESULT_CHECK: 8
+     * WAITING_FOR_RETURN      : 8
+   - Ket qua tra ve tu DashboardService (Toan bo):
+{
+  "snapshot_at": "2026-11-24T08:00:00+00:00",
+  "filters_applied": {
+    "start_date": "ALL",
+    "end_date": "ALL",
+    "technician_id": "ALL",
+    "status": "ALL",
+    "model_name": "ALL"
+  },
+  "kpi": {
+    "total_tickets": 72,
+    "completed_tickets": 8,
+    "in_progress_tickets": 56,
+    "waiting_parts_tickets": 8,
+    "overdue_tickets": 45,
+    "completion_rate_percent": 11.11,
+    "overdue_rate_percent": 62.5
+  },
+  "total_tickets": 72,
+  "overdue_tickets": 45,
+  "by_status": {
+    "RECEIVED": 8,
+    "PENDING_ASSIGNMENT": 8,
+    "UNDER_INSPECTION": 8,
+    "UNDER_REPAIR": 8,
+    "WAITING_FOR_PARTS": 8,
+    "WAITING_FOR_RESULT_CHECK": 8,
+    "WAITING_FOR_RETURN": 8,
+    "RETURNED": 8,
+    "CANCELLED": 8
+  },
+  "by_intake_type": {
+    "SAME_DAY": 18,
+    "HOLD_FOR_REPAIR": 54
+  },
+  "by_eligibility": {
+    "ELIGIBLE": 36,
+    "INELIGIBLE": 18,
+    "INSUFFICIENT_INFO": 18
+  },
+  "by_model": {
+    "Asus ROG Strix G15": 15,
+    "HP Pavilion 15": 15,
+    "Lenovo ThinkPad X1 Carbon": 14,
+    "MacBook Pro 14 M3": 14,
+    "Dell XPS 15 9520": 14
+  },
+  "daily_trend": {
+    "2026-11-01": 3,
+    "2026-11-02": 3,
+    "2026-11-03": 3,
+    "2026-11-04": 3,
+    "2026-11-05": 3,
+    "2026-11-06": 3,
+    "2026-11-07": 3,
+    "2026-11-08": 3,
+    "2026-11-09": 3,
+    "2026-11-10": 3,
+    "2026-11-11": 3,
+    "2026-11-12": 3,
+    "2026-11-13": 3,
+    "2026-11-14": 3,
+    "2026-11-15": 3,
+    "2026-11-16": 3,
+    "2026-11-17": 3,
+    "2026-11-18": 3,
+    "2026-11-19": 3,
+    "2026-11-20": 3,
+    "2026-11-21": 3,
+    "2026-11-22": 3,
+    "2026-11-23": 3,
+    "2026-11-24": 3
+  },
+  "technician_distribution": [
+    {
+      "technician_id": "USR_TECH_03",
+      "technician_name": "Lê Hoàng Cường (KTV 03)",
+      "assigned_tickets": 24,
+      "in_progress_tickets": 16,
+      "completed_tickets": 0,
+      "overdue_tickets": 10
+    },
+    {
+      "technician_id": "USR_TECH_01",
+      "technician_name": "Nguyễn Văn An (KTV 01)",
+      "assigned_tickets": 16,
+      "in_progress_tickets": 16,
+      "completed_tickets": 0,
+      "overdue_tickets": 14
+    },
+    {
+      "technician_id": "USR_TECH_02",
+      "technician_name": "Trần Minh Bình (KTV 02)",
+      "assigned_tickets": 16,
+      "in_progress_tickets": 8,
+      "completed_tickets": 8,
+      "overdue_tickets": 7
+    }
+  ],
+  "overdue_details": [
+    {
+      "ticket_id": "TKT_20261101_0024",
+      "model_name": "MacBook Pro 14 M3",
+      "serial_number": "SN-MAC-M3P",
+      "status": "WAITING_FOR_RETURN",
+      "promised_return_date": "2026-11-02",
+      "days_overdue": 22,
+      "technician_id": "USR_TECH_01",
+      "technician_name": "Nguyễn Văn An (KTV 01)"
+    },
+    {
+      "ticket_id": "TKT_20261101_0048",
+      "model_name": "Lenovo ThinkPad X1 Carbon",
+      "serial_number": "SN-LEN-X1C",
+      "status": "UNDER_REPAIR",
+      "promised_return_date": "2026-11-02",
+      "days_overdue": 22,
+      "technician_id": "USR_TECH_01",
+      "technician_name": "Nguyễn Văn An (KTV 01)"
+    },
+    {
+      "ticket_id": "TKT_20261101_0072",
+      "model_name": "HP Pavilion 15",
+      "serial_number": "SN-HP-PAV15",
+      "status": "RECEIVED",
+      "promised_return_date": "2026-11-02",
+      "days_overdue": 22,
+      "technician_id": "CHƯA PHÂN CÔNG",
+      "technician_name": "Chưa phân công"
+    },
+    {
+      "ticket_id": "TKT_20261102_0001",
+      "model_name": "Asus ROG Strix G15",
+      "serial_number": "SN-ASUS-G15",
+      "status": "PENDING_ASSIGNMENT",
+      "promised_return_date": "2026-11-04",
+      "days_overdue": 20,
+      "technician_id": "CHƯA PHÂN CÔNG",
+      "technician_name": "Chưa phân công"
+    },
+    {
+      "ticket_id": "TKT_20261102_0049",
+      "model_name": "MacBook Pro 14 M3",
+      "serial_number": "SN-MAC-M3P",
+      "status": "WAITING_FOR_PARTS",
+      "promised_return_date": "2026-11-04",
+      "days_overdue": 20,
+      "technician_id": "USR_TECH_02",
+      "technician_name": "Trần Minh Bình (KTV 02)"
+    },
+    {
+      "ticket_id": "TKT_20261103_0002",
+      "model_name": "HP Pavilion 15",
+      "serial_number": "SN-HP-PAV15",
+      "status": "UNDER_INSPECTION",
+      "promised_return_date": "2026-11-06",
+      "days_overdue": 18,
+      "technician_id": "USR_TECH_03",
+      "technician_name": "Lê Hoàng Cường (KTV 03)"
+    },
+    {
+      "ticket_id": "TKT_20261103_0050",
+      "model_name": "Dell XPS 15 9520",
+      "serial_number": "SN-DELL-9520",
+      "status": "WAITING_FOR_RESULT_CHECK",
+      "promised_return_date": "2026-11-06",
+      "days_overdue": 18,
+      "technician_id": "USR_TECH_03",
+      "technician_name": "Lê Hoàng Cường (KTV 03)"
+    },
+    {
+      "ticket_id": "TKT_20261104_0003",
+      "model_name": "Lenovo ThinkPad X1 Carbon",
+      "serial_number": "SN-LEN-X1C",
+      "status": "UNDER_REPAIR",
+      "promised_return_date": "2026-11-08",
+      "days_overdue": 16,
+      "technician_id": "USR_TECH_01",
+      "technician_name": "Nguyễn Văn An (KTV 01)"
+    },
+    {
+      "ticket_id": "TKT_20261107_0006",
+      "model_name": "Asus ROG Strix G15",
+      "serial_number": "SN-ASUS-G15",
+      "status": "WAITING_FOR_RETURN",
+      "promised_return_date": "2026-11-08",
+      "days_overdue": 16,
+      "technician_id": "USR_TECH_01",
+      "technician_name": "Nguyễn Văn An (KTV 01)"
+    },
+    {
+      "ticket_id": "TKT_20261104_0027",
+      "model_name": "HP Pavilion 15",
+      "serial_number": "SN-HP-PAV15",
+      "status": "RECEIVED",
+      "promised_return_date": "2026-11-08",
+      "days_overdue": 16,
+      "technician_id": "CHƯA PHÂN CÔNG",
+      "technician_name": "Chưa phân công"
+    },
+    {
+      "ticket_id": "TKT_20261107_0030",
+      "model_name": "Dell XPS 15 9520",
+      "serial_number": "SN-DELL-9520",
+      "status": "UNDER_REPAIR",
+      "promised_return_date": "2026-11-08",
+      "days_overdue": 16,
+      "technician_id": "USR_TECH_01",
+      "technician_name": "Nguyễn Văn An (KTV 01)"
+    },
+    {
+      "ticket_id": "TKT_20261104_0051",
+      "model_name": "Asus ROG Strix G15",
+      "serial_number": "SN-ASUS-G15",
+      "status": "WAITING_FOR_RETURN",
+      "promised_return_date": "2026-11-08",
+      "days_overdue": 16,
+      "technician_id": "USR_TECH_01",
+      "technician_name": "Nguyễn Văn An (KTV 01)"
+    },
+    {
+      "ticket_id": "TKT_20261107_0054",
+      "model_name": "MacBook Pro 14 M3",
+      "serial_number": "SN-MAC-M3P",
+      "status": "RECEIVED",
+      "promised_return_date": "2026-11-08",
+      "days_overdue": 16,
+      "technician_id": "CHƯA PHÂN CÔNG",
+      "technician_name": "Chưa phân công"
+    },
+    {
+      "ticket_id": "TKT_20261105_0004",
+      "model_name": "MacBook Pro 14 M3",
+      "serial_number": "SN-MAC-M3P",
+      "status": "WAITING_FOR_PARTS",
+      "promised_return_date": "2026-11-10",
+      "days_overdue": 14,
+      "technician_id": "USR_TECH_02",
+      "technician_name": "Trần Minh Bình (KTV 02)"
+    },
+    {
+      "ticket_id": "TKT_20261105_0028",
+      "model_name": "Lenovo ThinkPad X1 Carbon",
+      "serial_number": "SN-LEN-X1C",
+      "status": "PENDING_ASSIGNMENT",
+      "promised_return_date": "2026-11-10",
+      "days_overdue": 14,
+      "technician_id": "CHƯA PHÂN CÔNG",
+      "technician_name": "Chưa phân công"
+    },
+    {
+      "ticket_id": "TKT_20261108_0031",
+      "model_name": "Asus ROG Strix G15",
+      "serial_number": "SN-ASUS-G15",
+      "status": "WAITING_FOR_PARTS",
+      "promised_return_date": "2026-11-10",
+      "days_overdue": 14,
+      "technician_id": "USR_TECH_02",
+      "technician_name": "Trần Minh Bình (KTV 02)"
+    },
+    {
+      "ticket_id": "TKT_20261108_0055",
+      "model_name": "Dell XPS 15 9520",
+      "serial_number": "SN-DELL-9520",
+      "status": "PENDING_ASSIGNMENT",
+      "promised_return_date": "2026-11-10",
+      "days_overdue": 14,
+      "technician_id": "CHƯA PHÂN CÔNG",
+      "technician_name": "Chưa phân công"
+    },
+    {
+      "ticket_id": "TKT_20261106_0005",
+      "model_name": "Dell XPS 15 9520",
+      "serial_number": "SN-DELL-9520",
+      "status": "WAITING_FOR_RESULT_CHECK",
+      "promised_return_date": "2026-11-12",
+      "days_overdue": 12,
+      "technician_id": "USR_TECH_03",
+      "technician_name": "Lê Hoàng Cường (KTV 03)"
+    },
+    {
+      "ticket_id": "TKT_20261106_0029",
+      "model_name": "MacBook Pro 14 M3",
+      "serial_number": "SN-MAC-M3P",
+      "status": "UNDER_INSPECTION",
+      "promised_return_date": "2026-11-12",
+      "days_overdue": 12,
+      "technician_id": "USR_TECH_03",
+      "technician_name": "Lê Hoàng Cường (KTV 03)"
+    },
+    {
+      "ticket_id": "TKT_20261109_0032",
+      "model_name": "HP Pavilion 15",
+      "serial_number": "SN-HP-PAV15",
+      "status": "WAITING_FOR_RESULT_CHECK",
+      "promised_return_date": "2026-11-12",
+      "days_overdue": 12,
+      "technician_id": "USR_TECH_03",
+      "technician_name": "Lê Hoàng Cường (KTV 03)"
+    },
+    {
+      "ticket_id": "TKT_20261109_0056",
+      "model_name": "Asus ROG Strix G15",
+      "serial_number": "SN-ASUS-G15",
+      "status": "UNDER_INSPECTION",
+      "promised_return_date": "2026-11-12",
+      "days_overdue": 12,
+      "technician_id": "USR_TECH_03",
+      "technician_name": "Lê Hoàng Cường (KTV 03)"
+    },
+    {
+      "ticket_id": "TKT_20261110_0009",
+      "model_name": "MacBook Pro 14 M3",
+      "serial_number": "SN-MAC-M3P",
+      "status": "RECEIVED",
+      "promised_return_date": "2026-11-14",
+      "days_overdue": 10,
+      "technician_id": "CHƯA PHÂN CÔNG",
+      "technician_name": "Chưa phân công"
+    },
+    {
+      "ticket_id": "TKT_20261113_0012",
+      "model_name": "HP Pavilion 15",
+      "serial_number": "SN-HP-PAV15",
+      "status": "UNDER_REPAIR",
+      "promised_return_date": "2026-11-14",
+      "days_overdue": 10,
+      "technician_id": "USR_TECH_01",
+      "technician_name": "Nguyễn Văn An (KTV 01)"
+    },
+    {
+      "ticket_id": "TKT_20261110_0033",
+      "model_name": "Lenovo ThinkPad X1 Carbon",
+      "serial_number": "SN-LEN-X1C",
+      "status": "WAITING_FOR_RETURN",
+      "promised_return_date": "2026-11-14",
+      "days_overdue": 10,
+      "technician_id": "USR_TECH_01",
+      "technician_name": "Nguyễn Văn An (KTV 01)"
+    },
+    {
+      "ticket_id": "TKT_20261113_0036",
+      "model_name": "Asus ROG Strix G15",
+      "serial_number": "SN-ASUS-G15",
+      "status": "RECEIVED",
+      "promised_return_date": "2026-11-14",
+      "days_overdue": 10,
+      "technician_id": "CHƯA PHÂN CÔNG",
+      "technician_name": "Chưa phân công"
+    },
+    {
+      "ticket_id": "TKT_20261110_0057",
+      "model_name": "HP Pavilion 15",
+      "serial_number": "SN-HP-PAV15",
+      "status": "UNDER_REPAIR",
+      "promised_return_date": "2026-11-14",
+      "days_overdue": 10,
+      "technician_id": "USR_TECH_01",
+      "technician_name": "Nguyễn Văn An (KTV 01)"
+    },
+    {
+      "ticket_id": "TKT_20261113_0060",
+      "model_name": "Dell XPS 15 9520",
+      "serial_number": "SN-DELL-9520",
+      "status": "WAITING_FOR_RETURN",
+      "promised_return_date": "2026-11-14",
+      "days_overdue": 10,
+      "technician_id": "USR_TECH_01",
+      "technician_name": "Nguyễn Văn An (KTV 01)"
+    },
+    {
+      "ticket_id": "TKT_20261111_0010",
+      "model_name": "Dell XPS 15 9520",
+      "serial_number": "SN-DELL-9520",
+      "status": "PENDING_ASSIGNMENT",
+      "promised_return_date": "2026-11-16",
+      "days_overdue": 8,
+      "technician_id": "CHƯA PHÂN CÔNG",
+      "technician_name": "Chưa phân công"
+    },
+    {
+      "ticket_id": "TKT_20261114_0013",
+      "model_name": "Lenovo ThinkPad X1 Carbon",
+      "serial_number": "SN-LEN-X1C",
+      "status": "WAITING_FOR_PARTS",
+      "promised_return_date": "2026-11-16",
+      "days_overdue": 8,
+      "technician_id": "USR_TECH_02",
+      "technician_name": "Trần Minh Bình (KTV 02)"
+    },
+    {
+      "ticket_id": "TKT_20261114_0037",
+      "model_name": "HP Pavilion 15",
+      "serial_number": "SN-HP-PAV15",
+      "status": "PENDING_ASSIGNMENT",
+      "promised_return_date": "2026-11-16",
+      "days_overdue": 8,
+      "technician_id": "CHƯA PHÂN CÔNG",
+      "technician_name": "Chưa phân công"
+    }
+  ]
+}
+------------------------------------------------------------------------
+2. [TC_DSH_02] Loc theo KTV Nguyen Van An (USR_TECH_01): Dem doc lap = 16 phieu
+   - Ket qua tra ve tu DashboardService (Loc USR_TECH_01):
+{
+  "snapshot_at": "2026-11-24T08:00:00+00:00",
+  "filters_applied": {
+    "start_date": "ALL",
+    "end_date": "ALL",
+    "technician_id": "USR_TECH_01",
+    "status": "ALL",
+    "model_name": "ALL"
+  },
+  "kpi": {
+    "total_tickets": 16,
+    "completed_tickets": 0,
+    "in_progress_tickets": 16,
+    "waiting_parts_tickets": 0,
+    "overdue_tickets": 14,
+    "completion_rate_percent": 0.0,
+    "overdue_rate_percent": 87.5
+  },
+  "total_tickets": 16,
+  "overdue_tickets": 14,
+  "by_status": {
+    "RECEIVED": 0,
+    "PENDING_ASSIGNMENT": 0,
+    "UNDER_INSPECTION": 0,
+    "UNDER_REPAIR": 8,
+    "WAITING_FOR_PARTS": 0,
+    "WAITING_FOR_RESULT_CHECK": 0,
+    "WAITING_FOR_RETURN": 8,
+    "RETURNED": 0,
+    "CANCELLED": 0
+  },
+  "by_intake_type": {
+    "SAME_DAY": 4,
+    "HOLD_FOR_REPAIR": 12
+  },
+  "by_eligibility": {
+    "ELIGIBLE": 8,
+    "INELIGIBLE": 4,
+    "INSUFFICIENT_INFO": 4
+  },
+  "by_model": {
+    "Lenovo ThinkPad X1 Carbon": 3,
+    "Asus ROG Strix G15": 4,
+    "HP Pavilion 15": 3,
+    "Dell XPS 15 9520": 3,
+    "MacBook Pro 14 M3": 3
+  },
+  "daily_trend": {
+    "2026-11-01": 2,
+    "2026-11-04": 2,
+    "2026-11-07": 2,
+    "2026-11-10": 2,
+    "2026-11-13": 2,
+    "2026-11-16": 2,
+    "2026-11-19": 2,
+    "2026-11-22": 2
+  },
+  "technician_distribution": [
+    {
+      "technician_id": "USR_TECH_01",
+      "technician_name": "Nguyễn Văn An (KTV 01)",
+      "assigned_tickets": 16,
+      "in_progress_tickets": 16,
+      "completed_tickets": 0,
+      "overdue_tickets": 14
+    }
+  ],
+  "overdue_details": [
+    {
+      "ticket_id": "TKT_20261101_0024",
+      "model_name": "MacBook Pro 14 M3",
+      "serial_number": "SN-MAC-M3P",
+      "status": "WAITING_FOR_RETURN",
+      "promised_return_date": "2026-11-02",
+      "days_overdue": 22,
+      "technician_id": "USR_TECH_01",
+      "technician_name": "Nguyễn Văn An (KTV 01)"
+    },
+    {
+      "ticket_id": "TKT_20261101_0048",
+      "model_name": "Lenovo ThinkPad X1 Carbon",
+      "serial_number": "SN-LEN-X1C",
+      "status": "UNDER_REPAIR",
+      "promised_return_date": "2026-11-02",
+      "days_overdue": 22,
+      "technician_id": "USR_TECH_01",
+      "technician_name": "Nguyễn Văn An (KTV 01)"
+    },
+    {
+      "ticket_id": "TKT_20261104_0003",
+      "model_name": "Lenovo ThinkPad X1 Carbon",
+      "serial_number": "SN-LEN-X1C",
+      "status": "UNDER_REPAIR",
+      "promised_return_date": "2026-11-08",
+      "days_overdue": 16,
+      "technician_id": "USR_TECH_01",
+      "technician_name": "Nguyễn Văn An (KTV 01)"
+    },
+    {
+      "ticket_id": "TKT_20261107_0006",
+      "model_name": "Asus ROG Strix G15",
+      "serial_number": "SN-ASUS-G15",
+      "status": "WAITING_FOR_RETURN",
+      "promised_return_date": "2026-11-08",
+      "days_overdue": 16,
+      "technician_id": "USR_TECH_01",
+      "technician_name": "Nguyễn Văn An (KTV 01)"
+    },
+    {
+      "ticket_id": "TKT_20261107_0030",
+      "model_name": "Dell XPS 15 9520",
+      "serial_number": "SN-DELL-9520",
+      "status": "UNDER_REPAIR",
+      "promised_return_date": "2026-11-08",
+      "days_overdue": 16,
+      "technician_id": "USR_TECH_01",
+      "technician_name": "Nguyễn Văn An (KTV 01)"
+    },
+    {
+      "ticket_id": "TKT_20261104_0051",
+      "model_name": "Asus ROG Strix G15",
+      "serial_number": "SN-ASUS-G15",
+      "status": "WAITING_FOR_RETURN",
+      "promised_return_date": "2026-11-08",
+      "days_overdue": 16,
+      "technician_id": "USR_TECH_01",
+      "technician_name": "Nguyễn Văn An (KTV 01)"
+    },
+    {
+      "ticket_id": "TKT_20261113_0012",
+      "model_name": "HP Pavilion 15",
+      "serial_number": "SN-HP-PAV15",
+      "status": "UNDER_REPAIR",
+      "promised_return_date": "2026-11-14",
+      "days_overdue": 10,
+      "technician_id": "USR_TECH_01",
+      "technician_name": "Nguyễn Văn An (KTV 01)"
+    },
+    {
+      "ticket_id": "TKT_20261110_0033",
+      "model_name": "Lenovo ThinkPad X1 Carbon",
+      "serial_number": "SN-LEN-X1C",
+      "status": "WAITING_FOR_RETURN",
+      "promised_return_date": "2026-11-14",
+      "days_overdue": 10,
+      "technician_id": "USR_TECH_01",
+      "technician_name": "Nguyễn Văn An (KTV 01)"
+    },
+    {
+      "ticket_id": "TKT_20261110_0057",
+      "model_name": "HP Pavilion 15",
+      "serial_number": "SN-HP-PAV15",
+      "status": "UNDER_REPAIR",
+      "promised_return_date": "2026-11-14",
+      "days_overdue": 10,
+      "technician_id": "USR_TECH_01",
+      "technician_name": "Nguyễn Văn An (KTV 01)"
+    },
+    {
+      "ticket_id": "TKT_20261113_0060",
+      "model_name": "Dell XPS 15 9520",
+      "serial_number": "SN-DELL-9520",
+      "status": "WAITING_FOR_RETURN",
+      "promised_return_date": "2026-11-14",
+      "days_overdue": 10,
+      "technician_id": "USR_TECH_01",
+      "technician_name": "Nguyễn Văn An (KTV 01)"
+    },
+    {
+      "ticket_id": "TKT_20261116_0015",
+      "model_name": "Dell XPS 15 9520",
+      "serial_number": "SN-DELL-9520",
+      "status": "WAITING_FOR_RETURN",
+      "promised_return_date": "2026-11-20",
+      "days_overdue": 4,
+      "technician_id": "USR_TECH_01",
+      "technician_name": "Nguyễn Văn An (KTV 01)"
+    },
+    {
+      "ticket_id": "TKT_20261116_0039",
+      "model_name": "MacBook Pro 14 M3",
+      "serial_number": "SN-MAC-M3P",
+      "status": "UNDER_REPAIR",
+      "promised_return_date": "2026-11-20",
+      "days_overdue": 4,
+      "technician_id": "USR_TECH_01",
+      "technician_name": "Nguyễn Văn An (KTV 01)"
+    },
+    {
+      "ticket_id": "TKT_20261119_0042",
+      "model_name": "HP Pavilion 15",
+      "serial_number": "SN-HP-PAV15",
+      "status": "WAITING_FOR_RETURN",
+      "promised_return_date": "2026-11-20",
+      "days_overdue": 4,
+      "technician_id": "USR_TECH_01",
+      "technician_name": "Nguyễn Văn An (KTV 01)"
+    },
+    {
+      "ticket_id": "TKT_20261119_0066",
+      "model_name": "Asus ROG Strix G15",
+      "serial_number": "SN-ASUS-G15",
+      "status": "UNDER_REPAIR",
+      "promised_return_date": "2026-11-20",
+      "days_overdue": 4,
+      "technician_id": "USR_TECH_01",
+      "technician_name": "Nguyễn Văn An (KTV 01)"
+    }
+  ]
+}

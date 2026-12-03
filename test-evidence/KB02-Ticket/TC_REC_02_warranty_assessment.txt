@@ -1,0 +1,6 @@
+=== TC_REC_02: DANH GIA CHINH SACH BAO HANH HOP LE (FREE_REPAIR) ===
+Ma phieu: TKT_20261203_1 | Thiet bi: DEV_001 (SN-DELL-889900)
+Ngay mua: 2026-11-01 | Ngay bao loi: 2026-12-03 | Con han BH: True | Nguyen nhan: MANUFACTURER
+Trang thai truoc danh gia: RECEIVED
+Ket qua tham dinh (Resolution): FREE_REPAIR
+Trang thai sau danh gia : PENDING_ASSIGNMENT

@@ -1,0 +1,14 @@
+=== TC_ASG_01 & TC_ASG_02: PHAN CONG KTV VA CAP NHAT TIEN DO SUA CHUA ===
+Ma phieu: TKT_20261203_1 | Thiet bi: DEV_001 (SN-DELL-889900)
+------------------------------------------------------------------------
+1. [TC_ASG_01] Phan cong KTV (assign_technician):
+   - Trang thai truoc phan cong: PENDING_ASSIGNMENT
+   - KTV phu trach duoc gan    : USR_TECH_01 (Nguyen Van An)
+   - Trang thai sau phan cong  : UNDER_INSPECTION
+------------------------------------------------------------------------
+2. [TC_ASG_02] Cap nhat sua chua (update_repair_status):
+   - Trang thai moi            : UNDER_REPAIR
+   - Ket qua chan doan         : Quat tan nhiet CPU bi ket truc, quay keu to
+   - Thao tac da thuc hien     : Thao may ve sinh, thay cum quat tan nhiet moi
+   - Cong viec tiep theo       : Chay stress test nhiet do trong 30 phut
+   - So ban ghi lich su trang thai: 4

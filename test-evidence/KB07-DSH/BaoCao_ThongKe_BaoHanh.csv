@@ -1,0 +1,30 @@
+﻿BAO CAO THONG KE HOAT DONG BAO HANH - CONG TY MAY TINH HUNG THIEN
+Thoi diem chot du lieu,2026-11-24T08:00:00+00:00
+Dieu kien loc ap dung,"{'start_date': 'ALL', 'end_date': 'ALL', 'technician_id': 'USR_TECH_01', 'status': 'ALL', 'model_name': 'ALL'}"
+
+I. TONG QUAN CHI SO KPI,GIA TRI
+Tong so phieu theo bo loc,1111
+Dang xu ly ky thuat,1111
+Dang cho linh kien (WAITING_FOR_PARTS),0
+Da hoan thanh & tra may (RETURNED),0
+So phieu qua han tra,972
+Ty le hoan thanh (%),0.0%
+
+II. PHAN BO THEO 9 TRANG THAI VONG DOI,SO LUONG
+RECEIVED,0
+PENDING_ASSIGNMENT,0
+UNDER_INSPECTION,0
+UNDER_REPAIR,556
+WAITING_FOR_PARTS,0
+WAITING_FOR_RESULT_CHECK,0
+WAITING_FOR_RETURN,555
+RETURNED,0
+CANCELLED,0
+
+III. PHAN BO KET LUAN THAM DINH BAO HANH,SO LUONG
+ELIGIBLE,555
+INELIGIBLE,278
+INSUFFICIENT_INFO,278
+
+IV. HIEU SUAT KY THUAT VIEN,Ho ten,Tong giao,Dang xu ly,Hoan thanh,Qua han
+USR_TECH_01,Nguyễn Văn An (KTV 01),1111,1111,0,972
