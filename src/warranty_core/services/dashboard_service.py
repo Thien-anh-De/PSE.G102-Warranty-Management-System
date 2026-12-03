@@ -29,7 +29,7 @@ class DashboardService:
         NFR_SEC_01 & T06: Kiểm tra phân quyền RBAC ở tầng xử lý nghiệp vụ.
         Từ chối 100% yêu cầu từ Kỹ thuật viên hoặc tài khoản bị khóa.
         """
-        user = self.repository.get_user(actor_user_id)
+        user = self.repository.users.get(actor_user_id)
         if not user or not user.is_active or user.role != UserRole.ADMIN:
             raise DashboardServiceError(
                 "403 Forbidden: Truy cập bị từ chối. Chỉ tài khoản Admin mới có quyền xem Dashboard và xuất báo cáo."
@@ -40,11 +40,11 @@ class DashboardService:
         self._verify_admin_access(actor_user_id)
         technicians = [
             {"user_id": u.user_id, "full_name": u.full_name}
-            for u in self.repository.list_users()
+            for u in self.repository.users.values()
             if u.role == UserRole.TECHNICIAN and u.is_active
         ]
         models = sorted(
-            {d.model_name for d in self.repository.list_devices() if d.model_name}
+            {d.model_name for d in self.repository.devices.values() if d.model_name}
         )
         statuses = [st.value for st in TicketStatus]
         return {
@@ -60,7 +60,6 @@ class DashboardService:
         technician_id: Optional[str] = None,
         status: Optional[TicketStatus] = None,
         model_name: Optional[str] = None,
-        devices_by_id: Optional[Dict[str, Any]] = None,
     ) -> List[WarrantyTicket]:
         """
         FR_DASH_02: Lọc đồng thời (điều kiện AND) trên trạng thái hiện hành của tập phiếu nguồn.
@@ -70,13 +69,8 @@ class DashboardService:
 
         filtered: List[WarrantyTicket] = []
         model_query = model_name.strip().lower() if model_name else None
-        if model_query and devices_by_id is None:
-            devices_by_id = {
-                device.device_id: device
-                for device in self.repository.list_devices()
-            }
 
-        for ticket in self.repository.list_tickets():
+        for ticket in self.repository.tickets.values():
             ticket_date = ticket.created_at.date()
             if start_date and ticket_date < start_date:
                 continue
@@ -87,7 +81,7 @@ class DashboardService:
             if status and ticket.status != status:
                 continue
             if model_query:
-                device = devices_by_id.get(ticket.device_id)
+                device = self.repository.devices.get(ticket.device_id)
                 if not device or model_query not in device.model_name.lower():
                     continue
 
@@ -115,27 +109,17 @@ class DashboardService:
         """
         self._verify_admin_access(actor_user_id)
 
-        devices_by_id = {
-            device.device_id: device
-            for device in self.repository.list_devices()
-        }
-        users_by_id = {
-            user.user_id: user
-            for user in self.repository.list_users()
-        }
-
         tickets = self.filter_tickets(
             start_date=start_date,
             end_date=end_date,
             technician_id=technician_id,
             status=status,
             model_name=model_name,
-            devices_by_id=devices_by_id,
         )
 
         # Ánh xạ nhanh ticket_id -> assessment để tra cứu O(1)
         assessment_by_ticket = {
-            a.ticket_id: a for a in self.repository.list_assessments()
+            a.ticket_id: a for a in self.repository.assessments.values()
         }
 
         status_counts: Dict[str, int] = {st.value: 0 for st in TicketStatus}
@@ -183,7 +167,7 @@ class DashboardService:
             daily_trend[day_str] = daily_trend.get(day_str, 0) + 1
 
             # Thống kê dòng máy
-            device = devices_by_id.get(t.device_id)
+            device = self.repository.devices.get(t.device_id)
             m_name = device.model_name if device else "Thiết bị khác"
             serial_no = device.serial_number if device else "N/A"
             model_counts[m_name] = model_counts.get(m_name, 0) + 1
@@ -192,7 +176,7 @@ class DashboardService:
             is_overdue = t.status not in closed_statuses and t.promised_return_date < today
             if is_overdue:
                 days_late = (today - t.promised_return_date).days
-                tech_user = users_by_id.get(t.current_technician_id) if t.current_technician_id else None
+                tech_user = self.repository.users.get(t.current_technician_id) if t.current_technician_id else None
                 overdue_list.append({
                     "ticket_id": t.ticket_id,
                     "model_name": m_name,
@@ -208,7 +192,7 @@ class DashboardService:
             if t.current_technician_id:
                 tech_id = t.current_technician_id
                 if tech_id not in tech_workload:
-                    tech_user = users_by_id.get(tech_id)
+                    tech_user = self.repository.users.get(tech_id)
                     tech_name = tech_user.full_name if tech_user else tech_id
                     tech_workload[tech_id] = {
                         "technician_id": tech_id,

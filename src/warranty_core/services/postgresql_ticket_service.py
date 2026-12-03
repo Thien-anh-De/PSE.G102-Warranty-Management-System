@@ -21,8 +21,7 @@ from ..enums import (
     UserRole
 )
 
-from .ticket_service import TicketService, TicketServiceError
-from .clock_service import VietnamClockService
+from .ticket_service import TicketServiceError
 
 
 VIETNAM_TZ = timezone(timedelta(hours=7))
@@ -91,19 +90,11 @@ class PostgreSQLTicketService:
 
                 # Validate ticket information
 
-                if (
-                    not reported_issue or not reported_issue.strip()
-                    or not initial_condition or not initial_condition.strip()
-                ):
+                if not reported_issue or not initial_condition:
 
                     raise TicketServiceError(
                         "Reported issue and initial "
                         "condition are mandatory."
-                    )
-
-                if not plain_secret_code or not plain_secret_code.strip():
-                    raise TicketServiceError(
-                        "A non-empty secret lookup code is required."
                     )
 
                 now = datetime.now(VIETNAM_TZ)
@@ -225,44 +216,4 @@ class PostgreSQLTicketService:
                 ticket_id=ticket_id,
                 contact_query=contact_query,
                 serial_number=serial_number
-            )
-
-    def finalize_return(
-        self,
-        admin_user_id,
-        ticket_id,
-        components_signature_verified,
-        test_run_passed,
-        customer_accepted,
-        discrepancy_notes=None,
-        seal_verified=True,
-        evidence=None,
-    ):
-        with self._connection_factory() as conn:
-            service = TicketService(PostgreSQLRepository(conn), VietnamClockService())
-            return service.finalize_return(
-                admin_user_id=admin_user_id,
-                ticket_id=ticket_id,
-                components_signature_verified=components_signature_verified,
-                test_run_passed=test_run_passed,
-                customer_accepted=customer_accepted,
-                discrepancy_notes=discrepancy_notes,
-                seal_verified=seal_verified,
-                evidence=evidence,
-            )
-
-    def cancel_ticket_pre_repair(
-        self,
-        admin_user_id,
-        ticket_id,
-        cancellation_reason,
-        device_returned_to_customer,
-    ):
-        with self._connection_factory() as conn:
-            service = TicketService(PostgreSQLRepository(conn), VietnamClockService())
-            return service.cancel_ticket_pre_repair(
-                admin_user_id=admin_user_id,
-                ticket_id=ticket_id,
-                cancellation_reason=cancellation_reason,
-                device_returned_to_customer=device_returned_to_customer,
             )

@@ -24,8 +24,8 @@ from .domain_models import (
     WarrantyTicket
 )
 from .repository import InMemoryRepository
-from .services.clock_service import IClockService, SystemClockService, SimulatedClockService, VietnamClockService
-from .services.email_service import IEmailService, MockEmailService, SMTPEmailService, EmailMessage
+from .services.clock_service import IClockService, SystemClockService, SimulatedClockService
+from .services.email_service import IEmailService, MockEmailService, EmailMessage
 from .services.ticket_service import TicketService, TicketServiceError
 from .services.warranty_service import WarrantyService, WarrantyServiceError
 from .services.repair_service import RepairService, RepairServiceError
@@ -59,10 +59,8 @@ __all__ = [
     "IClockService",
     "SystemClockService",
     "SimulatedClockService",
-    "VietnamClockService",
     "IEmailService",
     "MockEmailService",
-    "SMTPEmailService",
     "EmailMessage",
     "TicketService",
     "TicketServiceError",

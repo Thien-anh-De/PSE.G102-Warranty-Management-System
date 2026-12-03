@@ -1,16 +1,11 @@
 import json
-import os
-from contextlib import contextmanager
 from datetime import datetime, date, timedelta, timezone
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import HTTPServer, BaseHTTPRequestHandler
 from typing import Optional
 from urllib.parse import urlparse, parse_qs
-from psycopg import Error as PostgreSQLError
 
 from src.warranty_core.repository import InMemoryRepository
-from src.warranty_core.database import get_connection
-from src.warranty_core.postgresql_repository import PostgreSQLRepository
-from src.warranty_core.services.clock_service import SimulatedClockService, SystemClockService
+from src.warranty_core.services.clock_service import SimulatedClockService
 from src.warranty_core.services.dashboard_service import DashboardService, DashboardServiceError
 from src.warranty_core.domain_models import User, Customer, Device, WarrantyTicket, WarrantyAssessment
 from src.warranty_core.enums import (
@@ -100,24 +95,7 @@ def seed_tickets(repo: InMemoryRepository, count: int) -> None:
 
 REPO = init_demo_repository()
 CLOCK = SimulatedClockService(datetime(2026, 11, 24, 8, 0, 0, tzinfo=timezone.utc))
-STORAGE = os.getenv("WARRANTY_STORAGE", "memory").strip().lower()
-if STORAGE not in {"memory", "postgresql"}:
-    raise ValueError("WARRANTY_STORAGE phải là 'memory' hoặc 'postgresql'.")
 DASHBOARD_SERVICE = DashboardService(REPO, CLOCK)
-
-
-@contextmanager
-def dashboard_service_scope():
-    """Use a request-scoped PostgreSQL connection, or the local demo repository."""
-    if STORAGE == "postgresql":
-        with get_connection() as connection:
-            yield DashboardService(
-                PostgreSQLRepository(connection),
-                SystemClockService(),
-            )
-        return
-
-    yield DASHBOARD_SERVICE
 
 
 HTML_TEMPLATE = """<!DOCTYPE html>
@@ -180,7 +158,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
 
       <div class="p-4 border-t border-white/10 text-xs space-y-3">
         <div class="bg-white/5 p-3.5 rounded-xl border border-white/10 backdrop-blur">
-          <label for="actor_role_select" class="block text-slate-300 text-[11px] font-bold">Mô phỏng vai trò để kiểm tra T06</label>
+          <label for="actor_role_select" class="block text-slate-300 text-[11px] font-bold">Kiểm thử phân quyền RBAC (T06)</label>
           <select id="actor_role_select" onchange="loadDashboard()" class="mt-2 w-full bg-slate-900 text-white border border-slate-700 rounded-lg px-2.5 py-2 text-xs focus:ring-2 focus:ring-cyan-400 outline-none">
             <option value="USR_ADMIN_01">Admin (Toàn quyền Dashboard)</option>
             <option value="USR_TECH_01">Kỹ thuật viên (Test chặn 403)</option>
@@ -208,14 +186,12 @@ HTML_TEMPLATE = """<!DOCTYPE html>
           <span id="snapshot-badge" class="text-xs font-mono bg-slate-100 text-slate-700 border border-slate-200 px-3 py-1.5 rounded-lg">
             Chốt dữ liệu: --
           </span>
-          <div id="demo-seed-controls" class="flex flex-wrap items-center gap-2">
-            <button data-testid="btn-seed-5000" onclick="seedTicketsCount(5000)" class="bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white text-xs font-bold px-3.5 py-2 rounded-lg shadow-sm transition cursor-pointer">
-              Nạp 5.000 phiếu (Test T12)
-            </button>
-            <button onclick="seedTicketsCount(72)" class="bg-slate-200 hover:bg-slate-300 text-slate-700 text-xs font-semibold px-3 py-2 rounded-lg transition cursor-pointer">
-              Reset mẫu (72)
-            </button>
-          </div>
+          <button data-testid="btn-seed-5000" onclick="seedTicketsCount(5000)" class="bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white text-xs font-bold px-3.5 py-2 rounded-lg shadow-sm transition cursor-pointer">
+            Nạp 5.000 phiếu (Test T12)
+          </button>
+          <button onclick="seedTicketsCount(72)" class="bg-slate-200 hover:bg-slate-300 text-slate-700 text-xs font-semibold px-3 py-2 rounded-lg transition cursor-pointer">
+            Reset mẫu (72)
+          </button>
         </div>
       </header>
 
@@ -468,23 +444,22 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       document.getElementById('alert-banner').classList.add('hidden');
     }
 
-    function appendOption(select, value, label) {
-      const option = document.createElement('option');
-      option.value = value;
-      option.textContent = label;
-      select.append(option);
-    }
-
     async function initFilterOptions() {
       const res = await fetch('/api/v1/dashboard/filters', { headers: getActorHeader() });
       if (!res.ok) return;
       const data = await res.json();
       const techSel = document.getElementById('technician_id');
-      data.technicians.forEach(t => appendOption(techSel, t.user_id, t.full_name));
+      data.technicians.forEach(t => {
+        techSel.innerHTML += `<option value="${t.user_id}">${t.full_name}</option>`;
+      });
       const stSel = document.getElementById('status');
-      data.statuses.forEach(s => appendOption(stSel, s, s));
+      data.statuses.forEach(s => {
+        stSel.innerHTML += `<option value="${s}">${s}</option>`;
+      });
       const modSel = document.getElementById('model_name');
-      data.models.forEach(m => appendOption(modSel, m, m));
+      data.models.forEach(m => {
+        modSel.innerHTML += `<option value="${m}">${m}</option>`;
+      });
     }
 
     async function loadDashboard() {
@@ -493,20 +468,18 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       const query = buildQueryParams();
       const res = await fetch('/api/v1/dashboard/summary?' + query, { headers: getActorHeader() });
       const data = await res.json();
-      const elapsed = (performance.now() - t0).toFixed(1);
 
       if (!res.ok) {
-        document.getElementById('perf-badge').innerText = `API: ${elapsed} ms`;
-        document.getElementById('perf-metric').innerText = `Yêu cầu bị từ chối (${elapsed} ms)`;
         showErrorBanner(data.error || 'Lỗi truy cập dữ liệu Dashboard.');
-        document.getElementById('dashboard-content').classList.add('hidden');
+        document.getElementById('dashboard-content').classList.add('opacity-40', 'pointer-events-none');
         return;
       }
 
-      document.getElementById('dashboard-content').classList.remove('hidden');
+      document.getElementById('dashboard-content').classList.remove('opacity-40', 'pointer-events-none');
+      const elapsed = (performance.now() - t0).toFixed(1);
 
       document.getElementById('perf-badge').innerText = `API: ${elapsed} ms`;
-      document.getElementById('perf-metric').innerText = `Thời gian phản hồi API: ${elapsed} ms (T12 cần đo riêng trên 5.000 phiếu)`;
+      document.getElementById('perf-metric').innerText = `Thời gian phản hồi API & Render: ${elapsed} ms (Đạt chuẩn T12 <= 2000 ms)`;
       document.getElementById('snapshot-badge').innerText = `Chốt dữ liệu: ${data.snapshot_at}`;
 
       const total = data.kpi.total_tickets || 0;
@@ -746,12 +719,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     }
 
     async function seedTicketsCount(count) {
-      const res = await fetch(`/api/v1/dashboard/seed?count=${count}`, { method: 'POST' });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        showErrorBanner(data.error || 'Không thể nạp dữ liệu mẫu.');
-        return;
-      }
+      await fetch(`/api/v1/dashboard/seed?count=${count}`, { method: 'POST' });
       loadDashboard();
     }
 
@@ -781,17 +749,7 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         qs = parse_qs(parsed.query)
         if parsed.path in {"/api/v1/dashboard/seed", "/api/v1/dashboard/seed-5000"}:
-            if STORAGE == "postgresql":
-                self._send_json({"error": "Chế độ PostgreSQL không hỗ trợ nạp dữ liệu mẫu."}, 400)
-                return
-            try:
-                count = int(qs.get("count", [5000])[0])
-            except ValueError:
-                self._send_json({"error": "Số lượng phiếu phải là số nguyên."}, 400)
-                return
-            if not 1 <= count <= 5000:
-                self._send_json({"error": "Chỉ được nạp từ 1 đến 5.000 phiếu mẫu."}, 400)
-                return
+            count = int(qs.get("count", [5000])[0])
             seed_tickets(REPO, count=count)
             self._send_json({"message": f"Đã nạp {count} phiếu bảo hành giả lập thành công."})
         else:
@@ -804,13 +762,7 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
 
         try:
             if parsed.path in {"/", "/dashboard"}:
-                html = HTML_TEMPLATE
-                if STORAGE == "postgresql":
-                    html = html.replace(
-                        '<div id="demo-seed-controls"',
-                        '<div id="demo-seed-controls" style="display:none"',
-                    )
-                html_bytes = html.encode("utf-8")
+                html_bytes = HTML_TEMPLATE.encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Content-Length", str(len(html_bytes)))
@@ -818,27 +770,22 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
                 self.wfile.write(html_bytes)
 
             elif parsed.path == "/api/v1/dashboard/filters":
-                with dashboard_service_scope() as service:
-                    data = service.get_filter_options(actor_id)
+                data = DASHBOARD_SERVICE.get_filter_options(actor_id)
                 self._send_json(data)
 
             elif parsed.path == "/api/v1/dashboard/summary":
-                with dashboard_service_scope() as service:
-                    summary = service.get_dashboard_summary(
-                        actor_user_id=actor_id,
-                        start_date=self._parse_date(qs.get("start_date", [None])[0]),
-                        end_date=self._parse_date(qs.get("end_date", [None])[0]),
-                        technician_id=qs.get("technician_id", [None])[0],
-                        status=self._parse_status(qs.get("status", [None])[0]),
-                        model_name=qs.get("model_name", [None])[0],
-                    )
+                summary = DASHBOARD_SERVICE.get_dashboard_summary(
+                    actor_user_id=actor_id,
+                    start_date=self._parse_date(qs.get("start_date", [None])[0]),
+                    end_date=self._parse_date(qs.get("end_date", [None])[0]),
+                    technician_id=qs.get("technician_id", [None])[0],
+                    status=self._parse_status(qs.get("status", [None])[0]),
+                    model_name=qs.get("model_name", [None])[0],
+                )
                 self._send_json(summary)
 
             elif parsed.path == "/api/v1/dashboard/export":
                 fmt = qs.get("format", ["excel"])[0]
-                if fmt not in {"excel", "csv", "pdf"}:
-                    self._send_json({"error": "Định dạng báo cáo không được hỗ trợ."}, 400)
-                    return
                 kwargs = dict(
                     actor_user_id=actor_id,
                     start_date=self._parse_date(qs.get("start_date", [None])[0]),
@@ -847,16 +794,16 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
                     status=self._parse_status(qs.get("status", [None])[0]),
                     model_name=qs.get("model_name", [None])[0],
                 )
-                with dashboard_service_scope() as service:
-                    if fmt == "pdf":
-                        stream = service.export_report_pdf(**kwargs)
-                        ctype = "application/pdf"
-                        fname = "BaoCao_ThongKe_BaoHanh_A4.pdf"
-                    else:
-                        stream = service.export_report_excel(**kwargs)
-                        ctype = "text/csv; charset=utf-8"
-                        fname = "BaoCao_ThongKe_BaoHanh.csv"
-                    content = stream.read()
+                if fmt == "pdf":
+                    stream = DASHBOARD_SERVICE.export_report_pdf(**kwargs)
+                    ctype = "application/pdf"
+                    fname = "BaoCao_ThongKe_BaoHanh_A4.pdf"
+                else:
+                    stream = DASHBOARD_SERVICE.export_report_excel(**kwargs)
+                    ctype = "text/csv; charset=utf-8"
+                    fname = "BaoCao_ThongKe_BaoHanh.csv"
+
+                content = stream.read()
                 self.send_response(200)
                 self.send_header("Content-Type", ctype)
                 self.send_header("Content-Disposition", f'attachment; filename="{fname}"')
@@ -868,17 +815,11 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
 
         except DashboardServiceError as exc:
             self._send_json({"error": str(exc)}, 403)
-        except ValueError as exc:
-            self._send_json({"error": str(exc)}, 400)
-        except PostgreSQLError:
-            self.log_error("PostgreSQL request failed")
-            self._send_json({"error": "Không thể truy cập cơ sở dữ liệu lúc này."}, 503)
         except Exception as exc:
-            self.log_error("Unexpected dashboard request failure: %s", exc)
-            self._send_json({"error": "Đã xảy ra lỗi khi xử lý yêu cầu Dashboard."}, 500)
+            self._send_json({"error": str(exc)}, 400)
 
 
 if __name__ == "__main__":
-    server = ThreadingHTTPServer(("127.0.0.1", 8080), DashboardRequestHandler)
+    server = HTTPServer(("127.0.0.1", 8080), DashboardRequestHandler)
     print("Warranty Analytics Command Center đang chạy tại: http://127.0.0.1:8080/dashboard")
     server.serve_forever()

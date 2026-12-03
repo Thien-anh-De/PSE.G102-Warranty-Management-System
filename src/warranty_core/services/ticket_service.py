@@ -35,26 +35,20 @@ class TicketService:
         signed_parts: Optional[List[SignedPartItem]] = None,
         customer_signature_confirmed: bool = False
     ) -> WarrantyTicket:
-        admin_user = self._repo.get_user(admin_user_id)
-        if not admin_user or not admin_user.is_active or admin_user.role != UserRole.ADMIN:
+        admin_user = self._repo.users.get(admin_user_id)
+        if not admin_user or admin_user.role != UserRole.ADMIN:
             raise TicketServiceError("Only active Admin users can create warranty tickets.")
 
-        customer = self._repo.get_customer(customer_id)
+        customer = self._repo.customers.get(customer_id)
         if not customer:
             raise TicketServiceError(f"Customer {customer_id} does not exist.")
 
-        device = self._repo.get_device(device_id)
+        device = self._repo.devices.get(device_id)
         if not device:
             raise TicketServiceError(f"Device {device_id} does not exist.")
 
-        if (
-            not reported_issue or not reported_issue.strip()
-            or not initial_condition or not initial_condition.strip()
-        ):
+        if not reported_issue or not initial_condition:
             raise TicketServiceError("Reported issue and initial condition are mandatory.")
-
-        if not plain_secret_code or not plain_secret_code.strip():
-            raise TicketServiceError("A non-empty secret lookup code is required.")
 
         now_dt = self._clock.now()
         today_d = self._clock.today()
@@ -106,7 +100,7 @@ class TicketService:
         )
         ticket.status_history.append(initial_log)
 
-        self._repo.save_new_ticket(ticket, admin_user_id)
+        self._repo.tickets[ticket_id] = ticket
         return ticket
 
     def find_tickets(
@@ -115,11 +109,31 @@ class TicketService:
         contact_query: Optional[str] = None,
         serial_number: Optional[str] = None
     ) -> List[WarrantyTicket]:
-        return self._repo.find_tickets(
-            ticket_id=ticket_id,
-            contact_query=contact_query,
-            serial_number=serial_number,
-        )
+        results = []
+        for ticket in self._repo.tickets.values():
+            if ticket_id and ticket_id.lower() in ticket.ticket_id.lower():
+                results.append(ticket)
+                continue
+
+            if serial_number:
+                device = self._repo.devices.get(ticket.device_id)
+                if device and serial_number.lower() in device.serial_number.lower():
+                    results.append(ticket)
+                    continue
+
+            if contact_query:
+                customer = self._repo.customers.get(ticket.customer_id)
+                if customer and (
+                    contact_query.lower() in customer.phone_number.lower()
+                    or contact_query.lower() in customer.full_name.lower()
+                ):
+                    results.append(ticket)
+                    continue
+
+            if not ticket_id and not contact_query and not serial_number:
+                results.append(ticket)
+
+        return results
 
     def finalize_return(
         self,
@@ -128,15 +142,13 @@ class TicketService:
         components_signature_verified: bool,
         test_run_passed: bool,
         customer_accepted: bool,
-        discrepancy_notes: Optional[str] = None,
-        seal_verified: bool = True,
-        evidence: Optional[str] = None,
+        discrepancy_notes: Optional[str] = None
     ) -> WarrantyTicket:
-        admin_user = self._repo.get_user(admin_user_id)
-        if not admin_user or not admin_user.is_active or admin_user.role != UserRole.ADMIN:
-            raise TicketServiceError("Only active Admin users can execute final device return.")
+        admin_user = self._repo.users.get(admin_user_id)
+        if not admin_user or admin_user.role != UserRole.ADMIN:
+            raise TicketServiceError("Only Admin can execute final device return.")
 
-        ticket = self._repo.lock_ticket(ticket_id)
+        ticket = self._repo.find_ticket_by_id(ticket_id)
         if not ticket:
             raise TicketServiceError(f"Ticket {ticket_id} not found.")
 
@@ -146,19 +158,8 @@ class TicketService:
             )
 
         now_dt = self._clock.now()
-        self._repo.save_return_check(
-            ticket_id=ticket_id,
-            components_signature_verified=components_signature_verified,
-            seal_verified=seal_verified,
-            test_run_passed=test_run_passed,
-            customer_accepted=customer_accepted,
-            evidence=(evidence.strip() if evidence and evidence.strip() else "Return inspection completed."),
-            discrepancy_notes=discrepancy_notes,
-            checked_by_user_id=admin_user_id,
-            checked_at=now_dt,
-        )
 
-        if not components_signature_verified or not seal_verified or not test_run_passed or not customer_accepted:
+        if not components_signature_verified or not test_run_passed or not customer_accepted:
             ticket.status = TicketStatus.WAITING_FOR_RESULT_CHECK
             log = StatusChangeLog(
                 log_id=str(uuid.uuid4()),
@@ -170,7 +171,6 @@ class TicketService:
                 reason=f"Return failed inspection: {discrepancy_notes or 'Defect or signature discrepancy'}"
             )
             ticket.status_history.append(log)
-            self._repo.save_ticket(ticket)
             return ticket
 
         ticket.status = TicketStatus.RETURNED
@@ -186,7 +186,6 @@ class TicketService:
             reason="Customer accepted delivery after full component verification"
         )
         ticket.status_history.append(log)
-        self._repo.save_ticket(ticket)
         return ticket
 
     def cancel_ticket_pre_repair(
@@ -196,15 +195,11 @@ class TicketService:
         cancellation_reason: str,
         device_returned_to_customer: bool
     ) -> WarrantyTicket:
-        admin_user = self._repo.get_user(admin_user_id)
-        if not admin_user or not admin_user.is_active or admin_user.role != UserRole.ADMIN:
-            raise TicketServiceError("Only active Admin users can cancel tickets.")
+        admin_user = self._repo.users.get(admin_user_id)
+        if not admin_user or admin_user.role != UserRole.ADMIN:
+            raise TicketServiceError("Only Admin can cancel tickets.")
 
-        if not cancellation_reason or not cancellation_reason.strip():
-            raise TicketServiceError("Cancellation reason is mandatory.")
-        cancellation_reason = cancellation_reason.strip()
-
-        ticket = self._repo.lock_ticket(ticket_id)
+        ticket = self._repo.find_ticket_by_id(ticket_id)
         if not ticket:
             raise TicketServiceError(f"Ticket {ticket_id} not found.")
 
@@ -232,12 +227,4 @@ class TicketService:
             reason=f"Cancelled pre-repair: {cancellation_reason}"
         )
         ticket.status_history.append(log)
-        self._repo.save_cancellation(
-            ticket_id=ticket_id,
-            device_returned_to_customer=device_returned_to_customer,
-            return_evidence=cancellation_reason,
-            cancelled_by_user_id=admin_user_id,
-            cancelled_at=now_dt,
-        )
-        self._repo.save_ticket(ticket)
         return ticket
