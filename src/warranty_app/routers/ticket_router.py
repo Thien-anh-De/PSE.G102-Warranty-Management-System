@@ -5,7 +5,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from src.warranty_app.dependencies import get_ticket_service
 from src.warranty_app.schemas.ticket_schema import (
     CreateTicketRequest,
+    CancelTicketRequest,
     ErrorResponse,
+    FinalizeReturnRequest,
     SignedPartItemSchema,
     StatusChangeLogSchema,
     TicketListResponse,
@@ -124,3 +126,43 @@ def get_ticket(
     if not exact:
         raise HTTPException(status_code=404, detail=f"Ticket {ticket_id} not found.")
     return to_ticket_response(exact[0])
+
+
+@router.post(
+    "/{ticket_id}/finalize-return",
+    response_model=TicketResponse,
+    summary="Kiểm tra và bàn giao trả thiết bị",
+)
+def finalize_return(
+    ticket_id: str,
+    payload: FinalizeReturnRequest,
+    ticket_service: TicketService = Depends(get_ticket_service),
+) -> TicketResponse:
+    try:
+        ticket = ticket_service.finalize_return(
+            ticket_id=ticket_id,
+            **payload.model_dump(),
+        )
+        return to_ticket_response(ticket)
+    except TicketServiceError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post(
+    "/{ticket_id}/cancel",
+    response_model=TicketResponse,
+    summary="Hủy phiếu trước khi bắt đầu sửa chữa",
+)
+def cancel_ticket(
+    ticket_id: str,
+    payload: CancelTicketRequest,
+    ticket_service: TicketService = Depends(get_ticket_service),
+) -> TicketResponse:
+    try:
+        ticket = ticket_service.cancel_ticket_pre_repair(
+            ticket_id=ticket_id,
+            **payload.model_dump(),
+        )
+        return to_ticket_response(ticket)
+    except TicketServiceError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
