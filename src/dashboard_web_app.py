@@ -1,729 +1,593 @@
-import json
-from datetime import datetime, date, timedelta, timezone
-from http.server import HTTPServer, BaseHTTPRequestHandler
-from typing import Optional
-from urllib.parse import urlparse, parse_qs
+"""Standalone Web Command Center for Warranty Analytics connected to PostgreSQL Views."""
 
-from src.warranty_core.repository import InMemoryRepository
-from src.warranty_core.services.clock_service import SimulatedClockService
-from src.warranty_core.services.dashboard_service import DashboardService, DashboardServiceError
-from src.warranty_core.domain_models import User, Customer, Device, WarrantyTicket, WarrantyAssessment
-from src.warranty_core.enums import (
-    UserRole,
-    TicketStatus,
-    IntakeType,
-    WarrantyEligibility,
-    WarrantyResolution,
-    DefectOrigin,
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+import hashlib
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import json
+import random
+from urllib.parse import parse_qs, urlparse
+
+from src.warranty_core.database import get_connection
+from src.warranty_core.services.postgres_dashboard_service import (
+    DashboardServiceError,
+    PostgreSQLDashboardService,
 )
 
-
-def init_demo_repository() -> InMemoryRepository:
-    """Khởi tạo tập dữ liệu mẫu chuẩn hóa (TB.01) cho Dashboard độc lập."""
-    repo = InMemoryRepository()
-    repo.users["USR_ADMIN_01"] = User("USR_ADMIN_01", "admin1", "hash", "Quản trị viên Hệ thống", UserRole.ADMIN, True)
-    repo.users["USR_TECH_01"] = User("USR_TECH_01", "tech1", "hash", "Nguyễn Văn An (KTV 01)", UserRole.TECHNICIAN, True)
-    repo.users["USR_TECH_02"] = User("USR_TECH_02", "tech2", "hash", "Trần Minh Bình (KTV 02)", UserRole.TECHNICIAN, True)
-    repo.users["USR_TECH_03"] = User("USR_TECH_03", "tech3", "hash", "Lê Hoàng Cường (KTV 03)", UserRole.TECHNICIAN, True)
-
-    repo.customers["CUST_01"] = Customer("CUST_01", "Khách hàng Tiêu chuẩn", "0912345678")
-
-    models = [
-        ("DEV_01", "SN-DELL-9520", "Dell XPS 15 9520", "Dell"),
-        ("DEV_02", "SN-ASUS-G15", "Asus ROG Strix G15", "Asus"),
-        ("DEV_03", "SN-HP-PAV15", "HP Pavilion 15", "HP"),
-        ("DEV_04", "SN-LEN-X1C", "Lenovo ThinkPad X1 Carbon", "Lenovo"),
-        ("DEV_05", "SN-MAC-M3P", "MacBook Pro 14 M3", "Apple"),
-    ]
-    for d_id, sn, m_name, brand in models:
-        repo.devices[d_id] = Device(d_id, sn, m_name, brand, date(2026, 9, 15))
-
-    seed_tickets(repo, count=72)
-    return repo
+DASHBOARD_SERVICE = PostgreSQLDashboardService()
 
 
-def seed_tickets(repo: InMemoryRepository, count: int) -> None:
-    repo.tickets.clear()
-    repo.assessments.clear()
-    base_dt = datetime(2026, 11, 1, 8, 0, tzinfo=timezone.utc)
-    statuses = list(TicketStatus)
-    techs = ["USR_TECH_01", "USR_TECH_02", "USR_TECH_03"]
-    devs = ["DEV_01", "DEV_02", "DEV_03", "DEV_04", "DEV_05"]
-    eligibilities = [
-        WarrantyEligibility.ELIGIBLE,
-        WarrantyEligibility.ELIGIBLE,
-        WarrantyEligibility.INELIGIBLE,
-        WarrantyEligibility.INSUFFICIENT_INFO,
-    ]
+def seed_postgresql_analytics_data(count: int = 36) -> int:
+    """Populate realistic tickets, assessments, technicians & spare parts in PostgreSQL."""
+    with get_connection() as conn:
+        users_seed = [
+            ("USR_ADMIN_01", "admin_hungthien", "Nguyễn Văn Quản Trị", "ADMIN"),
+            ("USR_TECH_01", "tech_minh", "Trần Nhật Minh (KTV 01)", "TECHNICIAN"),
+            ("USR_TECH_02", "tech_lan", "Phạm Thị Lan (KTV 02)", "TECHNICIAN"),
+            ("USR_TECH_03", "tech_cuong", "Lê Hoàng Cường (KTV 03)", "TECHNICIAN"),
+        ]
+        for uid, uname, fname, role in users_seed:
+            conn.execute(
+                """
+                INSERT INTO users (user_id, username, password_hash, full_name, role)
+                VALUES (%s, %s, 'HASH_DEMO', %s, %s)
+                ON CONFLICT (user_id) DO NOTHING
+                """,
+                (uid, uname, fname, role),
+            )
 
-    for i in range(1, count + 1):
-        day_offset = i % 24
-        tid = f"TKT_202611{day_offset + 1:02d}_{i:04d}"
-        st = statuses[i % len(statuses)]
-        tech = None if st in {TicketStatus.RECEIVED, TicketStatus.PENDING_ASSIGNMENT} else techs[i % 3]
-        created = base_dt + timedelta(days=day_offset, hours=(i % 10))
-        promised = (created + timedelta(days=(i % 6) + 1)).date()
+        customers_seed = [
+            ("CUST_001", "Nguyễn Minh Anh", "0912345001"),
+            ("CUST_002", "Trần Quốc Bảo", "0912345002"),
+            ("CUST_003", "Lê Thu Hà", "0912345003"),
+            ("CUST_004", "Phạm Đức Huy", "0912345004"),
+        ]
+        for cid, cname, phone in customers_seed:
+            conn.execute(
+                """
+                INSERT INTO customers (customer_id, full_name, phone_number)
+                VALUES (%s, %s, %s)
+                ON CONFLICT (customer_id) DO NOTHING
+                """,
+                (cid, cname, phone),
+            )
 
-        repo.tickets[tid] = WarrantyTicket(
-            ticket_id=tid,
-            customer_id="CUST_01",
-            device_id=devs[i % len(devs)],
-            intake_type=IntakeType.HOLD_FOR_REPAIR if i % 4 != 0 else IntakeType.SAME_DAY,
-            promised_return_date=promised,
-            reported_issue="Kiểm tra lỗi phần cứng / nguồn / màn hình",
-            initial_condition="Ngoại quan nguyên vẹn",
-            accessories_included="Sạc zin theo máy",
-            status=st,
-            tracking_code_hash="sha256_demo",
-            created_at=created,
-            current_technician_id=tech,
-        )
+        devices_seed = [
+            ("DEV_001", "SN-DELL-9520", "Dell XPS 15 9520", "Dell"),
+            ("DEV_002", "SN-ASUS-G15", "Asus ROG Strix G15", "Asus"),
+            ("DEV_003", "SN-MAC-M3P", "MacBook Pro 14 M3", "Apple"),
+            ("DEV_004", "SN-HP-PAV15", "HP Pavilion 15", "HP"),
+            ("DEV_005", "SN-LEN-X1C", "ThinkPad X1 Carbon", "Lenovo"),
+        ]
+        for did, sn, model, brand in devices_seed:
+            conn.execute(
+                """
+                INSERT INTO devices (device_id, serial_number, model_name, brand)
+                VALUES (%s, %s, %s, %s)
+                ON CONFLICT (device_id) DO NOTHING
+                """,
+                (did, sn, model, brand),
+            )
 
-        el = eligibilities[i % len(eligibilities)]
-        repo.assessments[f"ASS_{i:04d}"] = WarrantyAssessment(
-            assessment_id=f"ASS_{i:04d}",
-            ticket_id=tid,
-            purchase_date=date(2026, 9, 15),
-            incident_date=created.date(),
-            is_warranty_valid=(el == WarrantyEligibility.ELIGIBLE),
-            defect_origin=DefectOrigin.MANUFACTURER if el == WarrantyEligibility.ELIGIBLE else DefectOrigin.USER_DAMAGE,
-            eligibility=el,
-            resolution=WarrantyResolution.FREE_REPAIR if el == WarrantyEligibility.ELIGIBLE else WarrantyResolution.PAID_REPAIR,
-            customer_agreed=True,
-        )
+        parts_seed = [
+            ("PART_001", "SSD-512-NVME", "Ổ cứng SSD NVMe 512GB", "Cái", 2, 5),
+            ("PART_002", "BAT-DELL-9520", "Pin Laptop Dell XPS 15", "Viên", 0, 3),
+            ("PART_003", "LCD-156-FHD", "Màn hình 15.6 inch FHD IPS", "Tấm", 8, 4),
+        ]
+        for pid, pcode, pname, unit, qty, thresh in parts_seed:
+            conn.execute(
+                """
+                INSERT INTO spare_parts (part_id, part_code, part_name, unit, stock_quantity, minimum_threshold)
+                VALUES (%s, %s, %s, %s, %s, %s)
+                ON CONFLICT (part_id) DO NOTHING
+                """,
+                (pid, pcode, pname, unit, qty, thresh),
+            )
+
+        statuses = [
+            "RECEIVED",
+            "PENDING_ASSIGNMENT",
+            "UNDER_INSPECTION",
+            "UNDER_REPAIR",
+            "WAITING_FOR_PARTS",
+            "WAITING_FOR_RESULT_CHECK",
+            "WAITING_FOR_RETURN",
+            "RETURNED",
+            "CANCELLED",
+        ]
+        tech_ids = ["USR_TECH_01", "USR_TECH_02", "USR_TECH_03"]
+        eligibilities = [
+            ("MANUFACTURER", "ELIGIBLE", "FREE_REPAIR"),
+            ("USER_DAMAGE", "INELIGIBLE", "PAID_REPAIR"),
+            ("UNCLEAR", "INSUFFICIENT_INFO", "PENDING_DECISION"),
+        ]
+
+        now = datetime.now()
+        inserted = 0
+        for idx in range(count):
+            created_dt = now - timedelta(days=random.randint(1, 25), hours=random.randint(1, 12))
+            row_id = conn.execute(
+                "SELECT fn_generate_ticket_id(%s) AS tid",
+                (created_dt.date(),),
+            ).fetchone()
+            ticket_id = row_id["tid"]
+
+            st = statuses[idx % len(statuses)]
+            cust = customers_seed[idx % len(customers_seed)]
+            dev = devices_seed[idx % len(devices_seed)]
+            tech_id = None if st in ("RECEIVED", "PENDING_ASSIGNMENT") else tech_ids[idx % len(tech_ids)]
+            promised_date = (created_dt + timedelta(days=random.choice([-4, -2, 2, 5, 7]))).date()
+            final_confirmed = st == "RETURNED"
+            secret_hash = hashlib.sha256(f"SEC-{ticket_id}".encode()).hexdigest()
+
+            conn.execute(
+                """
+                INSERT INTO warranty_tickets (
+                    ticket_id, customer_id, device_id, created_by_user_id,
+                    contact_name, contact_phone, intake_type, promised_return_date,
+                    reported_issue, initial_condition, accessories_included,
+                    status, tracking_code_hash, current_technician_id,
+                    customer_signature_confirmed, final_return_confirmed, created_at
+                )
+                VALUES (%s, %s, %s, 'USR_ADMIN_01', %s, %s, 'HOLD_FOR_REPAIR', %s,
+                        'Loi phan cung / man hinh', 'Ngoai hinh binh thuong', 'Sac zin',
+                        %s, %s, %s, TRUE, %s, %s)
+                """,
+                (
+                    ticket_id, cust[0], dev[0], cust[1], cust[2],
+                    promised_date, st, secret_hash, tech_id, final_confirmed, created_dt,
+                ),
+            )
+
+            origin, elig, res = eligibilities[idx % len(eligibilities)]
+            conn.execute(
+                """
+                INSERT INTO warranty_assessments (
+                    assessment_id, ticket_id, purchase_date, incident_date,
+                    is_warranty_valid, defect_origin, eligibility, resolution,
+                    customer_agreed, assessed_by_user_id
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, TRUE, 'USR_ADMIN_01')
+                """,
+                (
+                    f"ASM_{ticket_id}",
+                    ticket_id,
+                    (created_dt - timedelta(days=120)).date(),
+                    created_dt.date(),
+                    elig == "ELIGIBLE",
+                    origin,
+                    elig,
+                    res,
+                ),
+            )
+            inserted += 1
+
+    return inserted
 
 
-REPO = init_demo_repository()
-CLOCK = SimulatedClockService(datetime(2026, 11, 24, 8, 0, 0, tzinfo=timezone.utc))
-DASHBOARD_SERVICE = DashboardService(REPO, CLOCK)
-
-
-HTML_TEMPLATE = """<!DOCTYPE html>
-<html lang="vi" class="scroll-smooth">
+HTML_PAGE = """<!DOCTYPE html>
+<html lang="vi">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Warranty Analytics Command Center — Dashboard Thống Kê & Báo Cáo</title>
-  <script src="https://cdn.tailwindcss.com"></script>
+  <title>PSE.G102 — Dashboard Thống Kê Bảo Hành (PostgreSQL)</title>
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <style>
-    body { font-family: 'Plus Jakarta Sans', sans-serif; }
-    @media print {
-      aside, header, #sec-filter, .no-print { display: none !important; }
-      body { background: white !important; }
-      main { padding: 0 !important; }
+    :root {
+      --bg: #f1f5f9;
+      --card: #ffffff;
+      --primary: #1e3a8a;
+      --accent: #0284c7;
+      --success: #16a34a;
+      --warning: #d97706;
+      --danger: #dc2626;
+      --text: #0f172a;
+      --muted: #64748b;
+      --border: #e2e8f0;
+    }
+    * { box-sizing: border-box; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); }
+    .topbar {
+      background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 100%);
+      color: #fff; padding: 16px 28px; display: flex; justify-content: space-between; align-items: center;
+      box-shadow: 0 2px 8px rgba(15,23,42,0.18);
+    }
+    .topbar h1 { margin: 0; font-size: 20px; }
+    .badge-pg {
+      background: #065f46; color: #a7f3d0; border: 1px solid #10b981;
+      padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600;
+    }
+    .container { max-width: 1360px; margin: 20px auto; padding: 0 20px; }
+    .toolbar {
+      background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+      padding: 16px; margin-bottom: 18px; display: grid;
+      grid-template-columns: repeat(6, minmax(130px, 1fr)); gap: 12px; align-items: end;
+    }
+    .field label { display: block; font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 4px; }
+    .field input, .field select {
+      width: 100%; padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 13px;
+    }
+    .btn {
+      padding: 9px 14px; border: none; border-radius: 8px; font-size: 13px; font-weight: 600;
+      cursor: pointer; transition: 0.15s;
+    }
+    .btn-primary { background: var(--primary); color: #fff; }
+    .btn-primary:hover { background: #1d4ed8; }
+    .btn-success { background: var(--success); color: #fff; }
+    .btn-danger { background: var(--danger); color: #fff; }
+    .btn-outline { background: #fff; border: 1px solid #cbd5e1; color: var(--text); }
+    .actions-row {
+      display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap;
+      gap: 10px; margin-bottom: 16px;
+    }
+    .kpi-grid {
+      display: grid; grid-template-columns: repeat(6, 1fr); gap: 14px; margin-bottom: 20px;
+    }
+    .kpi-card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.04);
+    }
+    .kpi-title { font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase; }
+    .kpi-val { font-size: 28px; font-weight: 800; margin: 6px 0; }
+    .kpi-sub { font-size: 12px; color: var(--muted); }
+    .charts-grid {
+      display: grid; grid-template-columns: 1.5fr 1fr; gap: 16px; margin-bottom: 20px;
+    }
+    .panel {
+      background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 18px;
+      margin-bottom: 18px;
+    }
+    .panel h3 { margin: 0 0 12px 0; font-size: 16px; color: var(--primary); }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { padding: 10px 12px; border-bottom: 1px solid var(--border); text-align: left; }
+    th { background: #f8fafc; font-weight: 700; color: var(--muted); font-size: 12px; }
+    .pill {
+      display: inline-block; padding: 3px 8px; border-radius: 999px; font-size: 11px; font-weight: 700;
+    }
+    .pill-red { background: #fee2e2; color: #b91c1c; }
+    .pill-amber { background: #fef3c7; color: #b45309; }
+    .alert-err {
+      background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; padding: 12px 16px;
+      border-radius: 10px; margin-bottom: 16px; display: none; font-weight: 600;
     }
   </style>
 </head>
-<body class="bg-slate-100/90 text-slate-800 antialiased">
-  <div class="min-h-screen flex flex-col lg:flex-row">
-    <!-- Sidebar Độc Lập 100% Chức Năng Thực Tế -->
-    <aside class="w-full lg:w-72 bg-gradient-to-b from-slate-950 via-slate-900 to-indigo-950 text-slate-300 flex-shrink-0 flex flex-col justify-between lg:sticky lg:top-0 lg:h-screen shadow-xl">
-      <div>
-        <div class="p-6 border-b border-white/10 flex items-center gap-3.5">
-          <div class="w-11 h-11 rounded-2xl bg-gradient-to-tr from-blue-600 via-indigo-500 to-cyan-400 flex items-center justify-center text-white font-extrabold text-lg shadow-lg shadow-blue-500/30">
-            BI
-          </div>
-          <div>
-            <p class="text-white font-extrabold text-sm tracking-wide">WARRANTY ANALYTICS</p>
-            <p class="text-[11px] text-cyan-300/80 font-medium">Executive Dashboard • INC3</p>
-          </div>
-        </div>
+<body>
+  <div class="topbar">
+    <div>
+      <h1>Dashboard Thống Kê & Báo Cáo Hoạt Động Bảo Hành (INC3 - DASH)</h1>
+      <div style="font-size:12px;color:#cbd5e1;margin-top:4px;">Trung tâm Hỗ trợ Kỹ thuật Hưng Thiện • Đồng bộ trực tiếp với phân hệ Tiếp nhận, Sửa chữa & Kho</div>
+    </div>
+    <div style="display:flex;align-items:center;gap:12px;">
+      <span class="badge-pg" id="sourceBadge">Nguồn dữ liệu: PostgreSQL</span>
+      <span style="font-size:12px;color:#e2e8f0;" id="snapTime">Đang tải...</span>
+    </div>
+  </div>
 
-        <nav class="p-4 space-y-1.5 text-sm">
-          <p class="px-3 pt-1 pb-2 text-[10px] font-bold uppercase tracking-widest text-slate-400">Danh mục phân tích</p>
-          <a href="#sec-filter" class="px-3.5 py-2.5 rounded-xl bg-white/10 text-white hover:bg-blue-600 font-semibold flex items-center justify-between transition">
-            <span>1. Bộ lọc & Xuất báo cáo</span>
-            <span class="text-[10px] bg-blue-500/40 text-blue-200 px-2 py-0.5 rounded-md">FR02-03</span>
-          </a>
-          <a href="#sec-kpi" class="px-3.5 py-2.5 rounded-xl text-slate-300 hover:bg-white/10 hover:text-white font-medium flex items-center justify-between transition">
-            <span>2. Chỉ số KPI điều hành</span>
-            <span class="text-[10px] bg-white/10 px-2 py-0.5 rounded-md">FR01</span>
-          </a>
-          <a href="#sec-charts" class="px-3.5 py-2.5 rounded-xl text-slate-300 hover:bg-white/10 hover:text-white font-medium flex items-center justify-between transition">
-            <span>3. Biểu đồ đa chiều (5 Charts)</span>
-            <span class="text-[10px] bg-white/10 px-2 py-0.5 rounded-md">Visual</span>
-          </a>
-          <a href="#sec-tech-table" class="px-3.5 py-2.5 rounded-xl text-slate-300 hover:bg-white/10 hover:text-white font-medium flex items-center justify-between transition">
-            <span>4. Bảng hiệu suất Kỹ thuật viên</span>
-            <span class="text-[10px] bg-emerald-500/20 text-emerald-300 px-2 py-0.5 rounded-md">KPI</span>
-          </a>
-          <a href="#sec-overdue" class="px-3.5 py-2.5 rounded-xl text-slate-300 hover:bg-white/10 hover:text-white font-medium flex items-center justify-between transition">
-            <span>5. Cảnh báo phiếu quá hạn</span>
-            <span class="text-[10px] bg-rose-500/30 text-rose-300 px-2 py-0.5 rounded-md">SLA</span>
-          </a>
-        </nav>
+  <div class="container">
+    <div id="errorBox" class="alert-err"></div>
+
+    <div class="actions-row">
+      <div style="display:flex;gap:10px;align-items:center;">
+        <label style="font-size:13px;font-weight:700;">Tài khoản thao tác (RBAC T06):</label>
+        <select id="actorSelect" style="padding:7px 10px;border-radius:8px;border:1px solid #cbd5e1;" onchange="loadDashboard()">
+          <option value="USR_ADMIN_01">USR_ADMIN_01 (Admin - Toàn quyền)</option>
+          <option value="USR_TECH_01">USR_TECH_01 (Technician - Bị chặn)</option>
+        </select>
+        <button class="btn btn-outline" onclick="seedData()">+ Nạp 36 phiếu mẫu vào PostgreSQL</button>
       </div>
-
-      <div class="p-4 border-t border-white/10 text-xs space-y-3">
-        <div class="bg-white/5 p-3.5 rounded-xl border border-white/10 backdrop-blur">
-          <label for="actor_role_select" class="block text-slate-300 text-[11px] font-bold">Kiểm thử phân quyền RBAC (T06)</label>
-          <select id="actor_role_select" onchange="loadDashboard()" class="mt-2 w-full bg-slate-900 text-white border border-slate-700 rounded-lg px-2.5 py-2 text-xs focus:ring-2 focus:ring-cyan-400 outline-none">
-            <option value="USR_ADMIN_01">Admin (Toàn quyền Dashboard)</option>
-            <option value="USR_TECH_01">Kỹ thuật viên (Test chặn 403)</option>
-          </select>
-        </div>
-        <div class="text-[11px] text-slate-400 flex justify-between px-1">
-          <span>Độ đo: T06, T11–T13</span>
-          <span class="text-emerald-400 font-semibold">● Online</span>
-        </div>
+      <div style="display:flex;gap:10px;">
+        <button class="btn btn-success" onclick="exportFile('csv')">Xuất Excel (.csv)</button>
+        <button class="btn btn-danger" onclick="exportFile('pdf')">Xuất PDF (Khổ A4)</button>
       </div>
-    </aside>
+    </div>
 
-    <!-- Nội Dung Chính -->
-    <div class="flex-1 flex flex-col min-w-0">
-      <!-- Top Header -->
-      <header class="bg-white/90 backdrop-blur border-b border-slate-200 px-6 py-4 flex flex-col xl:flex-row justify-between items-start xl:items-center gap-3 sticky top-0 z-20 shadow-sm">
-        <div>
-          <div class="flex items-center gap-2">
-            <span class="px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider bg-indigo-100 text-indigo-700 rounded-md">Standalone Analytics Module</span>
-            <span id="perf-badge" class="px-2 py-0.5 text-[10px] font-bold bg-emerald-100 text-emerald-700 rounded-md">API: -- ms</span>
-          </div>
-          <h1 class="text-lg sm:text-xl font-extrabold text-slate-900 mt-1">Dashboard Thống Kê & Báo Cáo Hoạt Động Bảo Hành</h1>
-        </div>
-        <div class="flex flex-wrap items-center gap-2">
-          <span id="snapshot-badge" class="text-xs font-mono bg-slate-100 text-slate-700 border border-slate-200 px-3 py-1.5 rounded-lg">
-            Chốt dữ liệu: --
-          </span>
-          <button data-testid="btn-seed-5000" onclick="seedTicketsCount(5000)" class="bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white text-xs font-bold px-3.5 py-2 rounded-lg shadow-sm transition cursor-pointer">
-            Nạp 5.000 phiếu (Test T12)
-          </button>
-          <button onclick="seedTicketsCount(72)" class="bg-slate-200 hover:bg-slate-300 text-slate-700 text-xs font-semibold px-3 py-2 rounded-lg transition cursor-pointer">
-            Reset mẫu (72)
-          </button>
-        </div>
-      </header>
-
-      <!-- Banner Cảnh Báo Lỗi / Phân Quyền -->
-      <div id="alert-banner" class="hidden mx-6 mt-5 p-4 rounded-xl bg-rose-50 border border-rose-300 text-rose-800 text-sm font-semibold flex items-center justify-between shadow-sm">
-        <span id="alert-message"></span>
-        <span class="text-xs font-mono bg-rose-200 text-rose-900 px-2.5 py-1 rounded font-bold">HTTP 403 FORBIDDEN</span>
+    <div class="toolbar">
+      <div class="field">
+        <label>Từ ngày tiếp nhận</label>
+        <input type="date" id="fStart" />
       </div>
+      <div class="field">
+        <label>Đến ngày tiếp nhận</label>
+        <input type="date" id="fEnd" />
+      </div>
+      <div class="field">
+        <label>Kỹ thuật viên hiện hành</label>
+        <select id="fTech"><option value="ALL">-- Tất cả KTV --</option></select>
+      </div>
+      <div class="field">
+        <label>Trạng thái vòng đời (FSM)</label>
+        <select id="fStatus"><option value="ALL">-- Tất cả 9 trạng thái --</option></select>
+      </div>
+      <div class="field">
+        <label>Dòng thiết bị (Model)</label>
+        <select id="fModel"><option value="ALL">-- Tất cả dòng máy --</option></select>
+      </div>
+      <div style="display:flex;gap:8px;">
+        <button class="btn btn-primary" style="flex:1;" onclick="loadDashboard()">Áp dụng</button>
+        <button class="btn btn-outline" onclick="resetFilters()">Xóa lọc</button>
+      </div>
+    </div>
 
-      <main id="dashboard-content" class="p-6 space-y-6">
-        <!-- 1. Thanh Bộ Lọc Đa Tiêu Chí & Xuất Báo Cáo -->
-        <section id="sec-filter" class="bg-white p-5 rounded-2xl shadow-sm border border-slate-200 scroll-mt-24">
-          <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center pb-3.5 mb-4 border-b border-slate-100 gap-3">
-            <div>
-              <h2 class="text-sm font-extrabold text-slate-800">Bộ Lọc Dữ Liệu Đồng Thời (Điều kiện AND — FR_DASH_02)</h2>
-              <p id="perf-metric" class="text-xs text-emerald-600 font-semibold mt-0.5">Đang đo hiệu năng truy vấn...</p>
-            </div>
-            <div class="flex flex-wrap gap-2">
-              <button data-testid="btn-export-excel" onclick="downloadReport('excel')" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold px-4 py-2 rounded-xl shadow-sm transition cursor-pointer">
-                Xuất Excel (.csv)
-              </button>
-              <button data-testid="btn-export-pdf" onclick="downloadReport('pdf')" class="bg-rose-600 hover:bg-rose-700 text-white text-xs sm:text-sm font-bold px-4 py-2 rounded-xl shadow-sm transition cursor-pointer">
-                Xuất PDF (Khổ A4)
-              </button>
-              <button onclick="window.print()" class="bg-slate-800 hover:bg-slate-900 text-white text-xs sm:text-sm font-semibold px-3.5 py-2 rounded-xl shadow-sm transition cursor-pointer">
-                In trực tiếp A4
-              </button>
-            </div>
-          </div>
+    <div class="kpi-grid">
+      <div class="kpi-card">
+        <div class="kpi-title">Tổng phiếu lọc</div>
+        <div class="kpi-val" id="kTotal">0</div>
+        <div class="kpi-sub">Từ vw_ticket_overview</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-title">Đang xử lý</div>
+        <div class="kpi-val" style="color:#2563eb;" id="kInProg">0</div>
+        <div class="kpi-sub">Kiểm tra, sửa & chờ trả</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-title">Chờ linh kiện</div>
+        <div class="kpi-val" style="color:#d97706;" id="kParts">0</div>
+        <div class="kpi-sub">WAITING_FOR_PARTS</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-title">Đã trả máy</div>
+        <div class="kpi-val" style="color:#16a34a;" id="kDone">0</div>
+        <div class="kpi-sub" id="kAvgTime">TB: 0 giờ</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-title">Quá hạn trả</div>
+        <div class="kpi-val" style="color:#dc2626;" id="kOverdue">0</div>
+        <div class="kpi-sub">Trễ hẹn cam kết SLA</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-title">Đúng hạn SLA</div>
+        <div class="kpi-val" style="color:#0284c7;" id="kOnTime">0%</div>
+        <div class="kpi-sub" id="kRepeat">Tái BH: 0%</div>
+      </div>
+    </div>
 
-          <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-6 gap-3">
-            <div>
-              <label class="block text-xs font-semibold text-slate-600 mb-1">Từ ngày tiếp nhận</label>
-              <input data-testid="filter-start-date" id="start_date" type="date" class="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 outline-none" />
-            </div>
-            <div>
-              <label class="block text-xs font-semibold text-slate-600 mb-1">Đến ngày tiếp nhận</label>
-              <input data-testid="filter-end-date" id="end_date" type="date" class="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 outline-none" />
-            </div>
-            <div>
-              <label class="block text-xs font-semibold text-slate-600 mb-1">Kỹ thuật viên hiện hành</label>
-              <select data-testid="filter-technician" id="technician_id" class="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 outline-none">
-                <option value="">-- Tất cả KTV --</option>
-              </select>
-            </div>
-            <div>
-              <label class="block text-xs font-semibold text-slate-600 mb-1">Trạng thái vòng đời</label>
-              <select data-testid="filter-status" id="status" class="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 outline-none">
-                <option value="">-- Tất cả 9 trạng thái --</option>
-              </select>
-            </div>
-            <div>
-              <label class="block text-xs font-semibold text-slate-600 mb-1">Dòng thiết bị (Model)</label>
-              <select data-testid="filter-model" id="model_name" class="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 outline-none">
-                <option value="">-- Tất cả dòng máy --</option>
-              </select>
-            </div>
-            <div class="flex items-end gap-2">
-              <button data-testid="btn-apply-filter" onclick="loadDashboard()" class="flex-1 bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold py-2 px-3 rounded-xl shadow-sm transition cursor-pointer">
-                Áp dụng
-              </button>
-              <button data-testid="btn-reset-filter" onclick="resetFilters()" class="bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-semibold py-2 px-3 rounded-xl transition cursor-pointer">
-                Xóa lọc
-              </button>
-            </div>
-          </div>
-        </section>
+    <div class="charts-grid">
+      <div class="panel">
+        <h3>Phân Bố Phiếu Theo 9 Trạng Thái Vòng Đời (FSM)</h3>
+        <canvas id="statusChart" height="120"></canvas>
+      </div>
+      <div class="panel">
+        <h3>Kết Luận Thẩm Định Bảo Hành (warranty_assessments)</h3>
+        <canvas id="eligChart" height="175"></canvas>
+      </div>
+    </div>
 
-        <!-- 2. 6 Thẻ KPI Điều Hành Có Thanh Tiến Độ -->
-        <section id="sec-kpi" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4 scroll-mt-24">
-          <div class="bg-white p-5 rounded-2xl shadow-sm border border-slate-200">
-            <p class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Tổng phiếu lọc</p>
-            <p data-testid="kpi-total" id="kpi-total" class="text-2xl font-extrabold text-slate-900 mt-2">0</p>
-            <div class="w-full bg-slate-100 h-1.5 rounded-full mt-3"><div class="bg-slate-700 h-1.5 rounded-full w-full"></div></div>
-            <p class="text-[11px] text-slate-500 mt-1.5">100% tập dữ liệu khớp lọc</p>
-          </div>
+    <div class="panel">
+      <h3>Bảng Tổng Hợp Hiệu Suất Kỹ Thuật Viên (Dữ liệu trực tiếp PostgreSQL)</h3>
+      <table>
+        <thead>
+          <tr>
+            <th>Mã KTV</th>
+            <th>Họ và tên kỹ thuật viên</th>
+            <th>Tổng phiếu giao</th>
+            <th>Đang xử lý</th>
+            <th>Đã hoàn thành</th>
+            <th>Đang quá hạn</th>
+            <th>Tỷ lệ hoàn tất</th>
+          </tr>
+        </thead>
+        <tbody id="techTableBody"></tbody>
+      </table>
+    </div>
 
-          <div class="bg-white p-5 rounded-2xl shadow-sm border border-slate-200">
-            <p class="text-[11px] font-bold uppercase tracking-wider text-blue-500">Đang xử lý</p>
-            <p data-testid="kpi-in-progress" id="kpi-in-progress" class="text-2xl font-extrabold text-blue-600 mt-2">0</p>
-            <div class="w-full bg-blue-100 h-1.5 rounded-full mt-3"><div id="bar-in-progress" class="bg-blue-600 h-1.5 rounded-full" style="width:0%"></div></div>
-            <p id="kpi-in-progress-rate" class="text-[11px] text-slate-500 mt-1.5">Chiếm 0% tổng phiếu</p>
-          </div>
+    <div class="panel">
+      <h3>Danh Sách Phiếu Quá Hạn Trả Cần Ưu Tiên Xử Lý</h3>
+      <table>
+        <thead>
+          <tr>
+            <th>Mã phiếu</th>
+            <th>Dòng máy & Serial</th>
+            <th>Trạng thái hiện tại</th>
+            <th>KTV phụ trách</th>
+            <th>Ngày hẹn trả</th>
+            <th>Mức độ trễ</th>
+          </tr>
+        </thead>
+        <tbody id="overdueTableBody"></tbody>
+      </table>
+    </div>
 
-          <div class="bg-white p-5 rounded-2xl shadow-sm border border-amber-200 bg-amber-50/20">
-            <p class="text-[11px] font-bold uppercase tracking-wider text-amber-600">Chờ linh kiện</p>
-            <p id="kpi-waiting-parts" class="text-2xl font-extrabold text-amber-600 mt-2">0</p>
-            <div class="w-full bg-amber-100 h-1.5 rounded-full mt-3"><div id="bar-waiting-parts" class="bg-amber-500 h-1.5 rounded-full" style="width:0%"></div></div>
-            <p id="kpi-waiting-rate" class="text-[11px] text-amber-700 mt-1.5">Chiếm 0% tổng phiếu</p>
-          </div>
-
-          <div class="bg-white p-5 rounded-2xl shadow-sm border border-emerald-200 bg-emerald-50/20">
-            <p class="text-[11px] font-bold uppercase tracking-wider text-emerald-600">Đã trả máy</p>
-            <p data-testid="kpi-completed" id="kpi-completed" class="text-2xl font-extrabold text-emerald-600 mt-2">0</p>
-            <div class="w-full bg-emerald-100 h-1.5 rounded-full mt-3"><div id="bar-completed" class="bg-emerald-500 h-1.5 rounded-full" style="width:0%"></div></div>
-            <p id="kpi-completed-rate" class="text-[11px] text-emerald-700 font-semibold mt-1.5">Hoàn thành: 0%</p>
-          </div>
-
-          <div class="bg-white p-5 rounded-2xl shadow-sm border border-rose-200 bg-rose-50/30">
-            <p class="text-[11px] font-bold uppercase tracking-wider text-rose-600">Quá hạn trả</p>
-            <p data-testid="kpi-overdue" id="kpi-overdue" class="text-2xl font-extrabold text-rose-600 mt-2">0</p>
-            <div class="w-full bg-rose-100 h-1.5 rounded-full mt-3"><div id="bar-overdue" class="bg-rose-600 h-1.5 rounded-full" style="width:0%"></div></div>
-            <p id="kpi-overdue-rate" class="text-[11px] text-rose-700 font-semibold mt-1.5">Tỷ lệ trễ: 0%</p>
-          </div>
-
-          <div class="bg-white p-5 rounded-2xl shadow-sm border border-indigo-200 bg-indigo-50/20">
-            <p class="text-[11px] font-bold uppercase tracking-wider text-indigo-600">Đúng hạn SLA</p>
-            <p id="kpi-sla-rate" class="text-2xl font-extrabold text-indigo-600 mt-2">0%</p>
-            <div class="w-full bg-indigo-100 h-1.5 rounded-full mt-3"><div id="bar-sla" class="bg-indigo-600 h-1.5 rounded-full" style="width:0%"></div></div>
-            <p class="text-[11px] text-indigo-700 mt-1.5">Phiếu trong hạn cam kết</p>
-          </div>
-        </section>
-
-        <!-- 3. Hệ Thống 5 Biểu Đồ Phân Tích Đa Chiều -->
-        <div id="sec-charts" class="space-y-6 scroll-mt-24">
-          <section class="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            <div class="lg:col-span-2 bg-white p-5 rounded-2xl shadow-sm border border-slate-200">
-              <div class="flex justify-between items-center mb-3">
-                <h3 class="text-sm font-extrabold text-slate-800">Phân Bố Phiếu Theo 9 Trạng Thái Vòng Đời (FSM)</h3>
-                <span class="text-[11px] font-medium text-slate-400">Trạng thái hiện hành</span>
-              </div>
-              <div class="h-72">
-                <canvas id="statusChart"></canvas>
-              </div>
-            </div>
-
-            <div class="bg-white p-5 rounded-2xl shadow-sm border border-slate-200">
-              <div class="flex justify-between items-center mb-3">
-                <h3 class="text-sm font-extrabold text-slate-800">Kết Luận Thẩm Định Bảo Hành</h3>
-                <span class="text-[11px] font-medium text-slate-400">BR03</span>
-              </div>
-              <div class="h-72">
-                <canvas id="eligibilityChart"></canvas>
-              </div>
-            </div>
-          </section>
-
-          <section class="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            <div class="bg-white p-5 rounded-2xl shadow-sm border border-slate-200">
-              <h3 class="text-sm font-extrabold text-slate-800 mb-3">Khối Lượng Công Việc Theo KTV</h3>
-              <div class="h-72">
-                <canvas id="techChart"></canvas>
-              </div>
-            </div>
-
-            <div class="bg-white p-5 rounded-2xl shadow-sm border border-slate-200">
-              <h3 class="text-sm font-extrabold text-slate-800 mb-3">Phân Bố Theo Dòng Thiết Bị</h3>
-              <div class="h-72">
-                <canvas id="modelChart"></canvas>
-              </div>
-            </div>
-
-            <div class="bg-white p-5 rounded-2xl shadow-sm border border-slate-200">
-              <h3 class="text-sm font-extrabold text-slate-800 mb-3">Lưu Lượng Tiếp Nhận Theo Ngày</h3>
-              <div class="h-72">
-                <canvas id="trendChart"></canvas>
-              </div>
-            </div>
-          </section>
-        </div>
-
-        <!-- 4. Bảng Hiệu Suất Từng Kỹ Thuật Viên -->
-        <section id="sec-tech-table" class="bg-white p-5 rounded-2xl shadow-sm border border-slate-200 scroll-mt-24">
-          <div class="mb-4">
-            <h3 class="text-sm font-extrabold text-slate-800">Bảng Tổng Hợp Hiệu Suất Kỹ Thuật Viên (Theo Phân Công Hiện Hành)</h3>
-            <p class="text-xs text-slate-500">Đối chiếu số phiếu đang phụ trách, đã hoàn tất và phiếu đang bị trễ hạn của từng KTV</p>
-          </div>
-          <div class="overflow-x-auto">
-            <table class="min-w-full text-sm text-left border-collapse">
-              <thead>
-                <tr class="bg-slate-50 text-slate-600 border-y border-slate-200 text-xs uppercase">
-                  <th class="py-3 px-4 font-bold">Mã KTV</th>
-                  <th class="py-3 px-4 font-bold">Họ và tên Kỹ thuật viên</th>
-                  <th class="py-3 px-4 font-bold text-center">Tổng phiếu giao</th>
-                  <th class="py-3 px-4 font-bold text-center text-blue-600">Đang xử lý</th>
-                  <th class="py-3 px-4 font-bold text-center text-emerald-600">Đã hoàn thành</th>
-                  <th class="py-3 px-4 font-bold text-center text-rose-600">Đang quá hạn</th>
-                  <th class="py-3 px-4 font-bold">Tỷ lệ hoàn tất</th>
-                </tr>
-              </thead>
-              <tbody id="tech-table-body" class="divide-y divide-slate-100"></tbody>
-            </table>
-          </div>
-        </section>
-
-        <!-- 5. Bảng Cảnh Báo Phiếu Quá Hạn -->
-        <section id="sec-overdue" class="bg-white p-5 rounded-2xl shadow-sm border border-slate-200 scroll-mt-24">
-          <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 mb-4">
-            <div>
-              <h3 class="text-sm font-extrabold text-slate-800">Danh Sách Phiếu Quá Hạn Trả Cần Ưu Tiên Xử Lý</h3>
-              <p class="text-xs text-slate-500">Sắp xếp giảm dần theo số ngày trễ hạn (loại trừ Đã trả / Đã hủy)</p>
-            </div>
-            <input
-              id="overdue-search"
-              oninput="filterOverdueTable()"
-              type="text"
-              placeholder="Tìm nhanh mã phiếu, serial, KTV..."
-              class="w-full sm:w-72 border border-slate-300 rounded-xl px-3.5 py-2 text-xs focus:ring-2 focus:ring-blue-500 outline-none"
-            />
-          </div>
-
-          <div class="overflow-x-auto">
-            <table class="min-w-full text-sm text-left border-collapse">
-              <thead>
-                <tr class="bg-slate-50 text-slate-600 border-y border-slate-200 text-xs uppercase">
-                  <th class="py-3 px-4 font-bold">Mã phiếu</th>
-                  <th class="py-3 px-4 font-bold">Dòng máy & Serial</th>
-                  <th class="py-3 px-4 font-bold">Trạng thái hiện tại</th>
-                  <th class="py-3 px-4 font-bold">KTV phụ trách</th>
-                  <th class="py-3 px-4 font-bold">Ngày hẹn trả</th>
-                  <th class="py-3 px-4 font-bold text-rose-600">Mức độ trễ</th>
-                </tr>
-              </thead>
-              <tbody id="overdue-table-body" class="divide-y divide-slate-100"></tbody>
-            </table>
-          </div>
-        </section>
-      </main>
+    <div class="panel">
+      <h3>Cảnh Báo Linh Kiện Tồn Kho Thấp / Hết Hàng (vw_stock_overview)</h3>
+      <table>
+        <thead>
+          <tr>
+            <th>Mã linh kiện</th>
+            <th>Tên linh kiện</th>
+            <th>Đơn vị</th>
+            <th>Tồn kho hiện tại</th>
+            <th>Ngưỡng tối thiểu</th>
+            <th>Trạng thái kho</th>
+          </tr>
+        </thead>
+        <tbody id="stockTableBody"></tbody>
+      </table>
     </div>
   </div>
 
   <script>
-    let statusChartInst = null;
-    let eligibilityChartInst = null;
-    let techChartInst = null;
-    let modelChartInst = null;
-    let trendChartInst = null;
-    let cachedOverdueRows = [];
-
-    function getActorHeader() {
-      return { 'X-User-Id': document.getElementById('actor_role_select').value };
-    }
+    let statusChartObj = null;
+    let eligChartObj = null;
 
     function buildQueryParams() {
-      const params = new URLSearchParams();
-      ['start_date', 'end_date', 'technician_id', 'status', 'model_name'].forEach(id => {
-        const val = document.getElementById(id).value;
-        if (val) params.append(id, val);
-      });
-      return params.toString();
+      const p = new URLSearchParams();
+      p.set('actor_user_id', document.getElementById('actorSelect').value);
+      const s = document.getElementById('fStart').value;
+      const e = document.getElementById('fEnd').value;
+      const t = document.getElementById('fTech').value;
+      const st = document.getElementById('fStatus').value;
+      const m = document.getElementById('fModel').value;
+      if (s) p.set('start_date', s);
+      if (e) p.set('end_date', e);
+      if (t && t !== 'ALL') p.set('technician_id', t);
+      if (st && st !== 'ALL') p.set('status', st);
+      if (m && m !== 'ALL') p.set('model_name', m);
+      return p.toString();
     }
 
-    function showErrorBanner(msg) {
-      const banner = document.getElementById('alert-banner');
-      document.getElementById('alert-message').innerText = msg;
-      banner.classList.remove('hidden');
-    }
-
-    function hideErrorBanner() {
-      document.getElementById('alert-banner').classList.add('hidden');
-    }
-
-    async function initFilterOptions() {
-      const res = await fetch('/api/v1/dashboard/filters', { headers: getActorHeader() });
+    async function loadFilterOptions() {
+      const actor = document.getElementById('actorSelect').value;
+      const res = await fetch('/api/options?actor_user_id=' + encodeURIComponent(actor));
       if (!res.ok) return;
       const data = await res.json();
-      const techSel = document.getElementById('technician_id');
+
+      const techSel = document.getElementById('fTech');
+      techSel.innerHTML = '<option value="ALL">-- Tất cả KTV --</option>';
       data.technicians.forEach(t => {
-        techSel.innerHTML += `<option value="${t.user_id}">${t.full_name}</option>`;
+        techSel.innerHTML += `<option value="${t.user_id}">${t.full_name} (${t.user_id})</option>`;
       });
-      const stSel = document.getElementById('status');
+
+      const stSel = document.getElementById('fStatus');
+      stSel.innerHTML = '<option value="ALL">-- Tất cả 9 trạng thái --</option>';
       data.statuses.forEach(s => {
         stSel.innerHTML += `<option value="${s}">${s}</option>`;
       });
-      const modSel = document.getElementById('model_name');
+
+      const mSel = document.getElementById('fModel');
+      mSel.innerHTML = '<option value="ALL">-- Tất cả dòng máy --</option>';
       data.models.forEach(m => {
-        modSel.innerHTML += `<option value="${m}">${m}</option>`;
+        mSel.innerHTML += `<option value="${m}">${m}</option>`;
       });
     }
 
     async function loadDashboard() {
-      hideErrorBanner();
-      const t0 = performance.now();
-      const query = buildQueryParams();
-      const res = await fetch('/api/v1/dashboard/summary?' + query, { headers: getActorHeader() });
-      const data = await res.json();
+      const errBox = document.getElementById('errorBox');
+      errBox.style.display = 'none';
 
+      const res = await fetch('/api/summary?' + buildQueryParams());
+      const data = await res.json();
       if (!res.ok) {
-        showErrorBanner(data.error || 'Lỗi truy cập dữ liệu Dashboard.');
-        document.getElementById('dashboard-content').classList.add('opacity-40', 'pointer-events-none');
+        errBox.textContent = data.error || 'Lỗi truy vấn PostgreSQL';
+        errBox.style.display = 'block';
         return;
       }
 
-      document.getElementById('dashboard-content').classList.remove('opacity-40', 'pointer-events-none');
-      const elapsed = (performance.now() - t0).toFixed(1);
+      document.getElementById('sourceBadge').textContent = 'Nguồn: ' + data.data_source;
+      document.getElementById('snapTime').textContent = 'Chốt dữ liệu: ' + data.snapshot_at;
 
-      document.getElementById('perf-badge').innerText = `API: ${elapsed} ms`;
-      document.getElementById('perf-metric').innerText = `Thời gian phản hồi API & Render: ${elapsed} ms (Đạt chuẩn T12 <= 2000 ms)`;
-      document.getElementById('snapshot-badge').innerText = `Chốt dữ liệu: ${data.snapshot_at}`;
+      const k = data.kpis;
+      document.getElementById('kTotal').textContent = k.total_tickets;
+      document.getElementById('kInProg').textContent = k.in_progress_tickets;
+      document.getElementById('kParts').textContent = k.waiting_for_parts_tickets;
+      document.getElementById('kDone').textContent = k.completed_tickets;
+      document.getElementById('kAvgTime').textContent = `TB xử lý: ${k.avg_resolution_hours} giờ`;
+      document.getElementById('kOverdue').textContent = k.overdue_tickets;
+      document.getElementById('kOnTime').textContent = k.on_time_rate_pct + '%';
+      document.getElementById('kRepeat').textContent = `Tái BH: ${k.repeat_warranty_rate_pct}%`;
 
-      const total = data.kpi.total_tickets || 0;
-      const inProgPct = total ? ((data.kpi.in_progress_tickets / total) * 100).toFixed(1) : 0;
-      const waitPct = total ? ((data.kpi.waiting_parts_tickets / total) * 100).toFixed(1) : 0;
-      const compPct = data.kpi.completion_rate_percent;
-      const overPct = data.kpi.overdue_rate_percent;
-      const slaPct = total ? (100 - overPct).toFixed(1) : 100;
-
-      document.getElementById('kpi-total').innerText = total.toLocaleString();
-      document.getElementById('kpi-in-progress').innerText = data.kpi.in_progress_tickets.toLocaleString();
-      document.getElementById('bar-in-progress').style.width = `${inProgPct}%`;
-      document.getElementById('kpi-in-progress-rate').innerText = `Chiếm ${inProgPct}% tổng phiếu`;
-
-      document.getElementById('kpi-waiting-parts').innerText = data.kpi.waiting_parts_tickets.toLocaleString();
-      document.getElementById('bar-waiting-parts').style.width = `${waitPct}%`;
-      document.getElementById('kpi-waiting-rate').innerText = `Chiếm ${waitPct}% tổng phiếu`;
-
-      document.getElementById('kpi-completed').innerText = data.kpi.completed_tickets.toLocaleString();
-      document.getElementById('bar-completed').style.width = `${compPct}%`;
-      document.getElementById('kpi-completed-rate').innerText = `Hoàn thành: ${compPct}%`;
-
-      document.getElementById('kpi-overdue').innerText = data.kpi.overdue_tickets.toLocaleString();
-      document.getElementById('bar-overdue').style.width = `${overPct}%`;
-      document.getElementById('kpi-overdue-rate').innerText = `Tỷ lệ trễ: ${overPct}%`;
-
-      document.getElementById('kpi-sla-rate').innerText = `${slaPct}%`;
-      document.getElementById('bar-sla').style.width = `${slaPct}%`;
-
-      renderCharts(data);
-      renderTechTable(data.technician_distribution);
-      cachedOverdueRows = data.overdue_details;
-      filterOverdueTable();
-    }
-
-    function renderCharts(data) {
-      const stLabels = Object.keys(data.by_status);
-      const stValues = Object.values(data.by_status);
-      const stColors = [
-        '#64748b', '#0ea5e9', '#6366f1', '#2563eb',
-        '#f59e0b', '#8b5cf6', '#14b8a6', '#10b981', '#ef4444'
-      ];
-
-      if (statusChartInst) statusChartInst.destroy();
-      statusChartInst = new Chart(document.getElementById('statusChart'), {
+      const stLabels = Object.keys(data.status_distribution);
+      const stVals = Object.values(data.status_distribution);
+      if (statusChartObj) statusChartObj.destroy();
+      statusChartObj = new Chart(document.getElementById('statusChart'), {
         type: 'bar',
         data: {
           labels: stLabels,
           datasets: [{
-            label: 'Số phiếu',
-            data: stValues,
-            backgroundColor: stColors,
+            label: 'Số lượng phiếu',
+            data: stVals,
+            backgroundColor: ['#64748b','#0ea5e9','#3b82f6','#1d4ed8','#f59e0b','#8b5cf6','#10b981','#16a34a','#ef4444'],
             borderRadius: 6
           }]
         },
-        options: {
-          responsive: true,
-          maintainAspectRatio: false,
-          plugins: { legend: { display: false } }
-        }
+        options: { plugins: { legend: { display: false } }, scales: { y: { beginAtZero: true, ticks: { precision: 0 } } } }
       });
 
       const elMap = {
-        'ELIGIBLE': 'Đủ điều kiện BH',
-        'INELIGIBLE': 'Ngoài bảo hành',
-        'INSUFFICIENT_INFO': 'Chưa đủ thông tin'
+        ELIGIBLE: 'Đủ điều kiện BH',
+        INELIGIBLE: 'Ngoài bảo hành',
+        INSUFFICIENT_INFO: 'Chưa đủ thông tin'
       };
-      const elLabels = Object.keys(data.by_eligibility).map(k => elMap[k] || k);
-      const elValues = Object.values(data.by_eligibility);
-
-      if (eligibilityChartInst) eligibilityChartInst.destroy();
-      eligibilityChartInst = new Chart(document.getElementById('eligibilityChart'), {
+      const elLabels = Object.keys(data.eligibility_distribution).map(k => elMap[k] || k);
+      const elVals = Object.values(data.eligibility_distribution);
+      if (eligChartObj) eligChartObj.destroy();
+      eligChartObj = new Chart(document.getElementById('eligChart'), {
         type: 'doughnut',
         data: {
           labels: elLabels,
           datasets: [{
-            data: elValues,
-            backgroundColor: ['#10b981', '#f43f5e', '#f59e0b'],
-            borderWidth: 2
+            data: elVals,
+            backgroundColor: ['#16a34a', '#ef4444', '#f59e0b']
           }]
-        },
-        options: {
-          responsive: true,
-          maintainAspectRatio: false,
-          cutout: '64%'
         }
       });
 
-      const techLabels = data.technician_distribution.map(t => t.technician_name);
-      if (techChartInst) techChartInst.destroy();
-      techChartInst = new Chart(document.getElementById('techChart'), {
-        type: 'bar',
-        data: {
-          labels: techLabels,
-          datasets: [
-            { label: 'Đang xử lý', data: data.technician_distribution.map(t => t.in_progress_tickets), backgroundColor: '#3b82f6', borderRadius: 4 },
-            { label: 'Đã hoàn thành', data: data.technician_distribution.map(t => t.completed_tickets), backgroundColor: '#10b981', borderRadius: 4 },
-            { label: 'Quá hạn', data: data.technician_distribution.map(t => t.overdue_tickets), backgroundColor: '#ef4444', borderRadius: 4 }
-          ]
-        },
-        options: {
-          responsive: true,
-          maintainAspectRatio: false,
-          scales: { x: { stacked: true }, y: { stacked: true } }
-        }
-      });
-
-      const modLabels = Object.keys(data.by_model);
-      const modValues = Object.values(data.by_model);
-      if (modelChartInst) modelChartInst.destroy();
-      modelChartInst = new Chart(document.getElementById('modelChart'), {
-        type: 'polarArea',
-        data: {
-          labels: modLabels,
-          datasets: [{
-            data: modValues,
-            backgroundColor: [
-              'rgba(59, 130, 246, 0.75)',
-              'rgba(16, 185, 129, 0.75)',
-              'rgba(245, 158, 11, 0.75)',
-              'rgba(139, 92, 246, 0.75)',
-              'rgba(244, 63, 94, 0.75)'
-            ]
-          }]
-        },
-        options: { responsive: true, maintainAspectRatio: false }
-      });
-
-      const trendLabels = Object.keys(data.daily_trend);
-      const trendValues = Object.values(data.daily_trend);
-      if (trendChartInst) trendChartInst.destroy();
-      trendChartInst = new Chart(document.getElementById('trendChart'), {
-        type: 'line',
-        data: {
-          labels: trendLabels,
-          datasets: [{
-            label: 'Phiếu tiếp nhận mới',
-            data: trendValues,
-            borderColor: '#4f46e5',
-            backgroundColor: 'rgba(79, 70, 229, 0.14)',
-            fill: true,
-            tension: 0.35,
-            pointRadius: 3
-          }]
-        },
-        options: { responsive: true, maintainAspectRatio: false }
-      });
-    }
-
-    function renderTechTable(techList) {
-      const tbody = document.getElementById('tech-table-body');
-      if (!techList || !techList.length) {
-        tbody.innerHTML = '<tr><td colspan="7" class="py-5 text-center text-slate-400">Không có dữ liệu phân công Kỹ thuật viên.</td></tr>';
-        return;
-      }
-      tbody.innerHTML = techList.map(t => {
-        const rate = t.assigned_tickets ? ((t.completed_tickets / t.assigned_tickets) * 100).toFixed(1) : 0;
-        return `
-          <tr class="hover:bg-slate-50 transition">
-            <td class="py-3 px-4 font-mono text-xs font-bold text-slate-600">${t.technician_id}</td>
-            <td class="py-3 px-4 font-semibold text-slate-800">${t.technician_name}</td>
-            <td class="py-3 px-4 text-center font-bold">${t.assigned_tickets.toLocaleString()}</td>
-            <td class="py-3 px-4 text-center font-semibold text-blue-600">${t.in_progress_tickets.toLocaleString()}</td>
-            <td class="py-3 px-4 text-center font-semibold text-emerald-600">${t.completed_tickets.toLocaleString()}</td>
-            <td class="py-3 px-4 text-center font-bold text-rose-600">${t.overdue_tickets.toLocaleString()}</td>
-            <td class="py-3 px-4">
-              <div class="flex items-center gap-2">
-                <div class="w-24 bg-slate-200 h-2 rounded-full"><div class="bg-emerald-500 h-2 rounded-full" style="width:${rate}%"></div></div>
-                <span class="text-xs font-bold text-slate-700">${rate}%</span>
-              </div>
-            </td>
+      const techBody = document.getElementById('techTableBody');
+      if (!data.technician_performance.length) {
+        techBody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:#64748b;">Chưa có dữ liệu phân công kỹ thuật viên</td></tr>';
+      } else {
+        techBody.innerHTML = data.technician_performance.map(t => `
+          <tr>
+            <td><strong>${t.technician_id}</strong></td>
+            <td>${t.technician_name}</td>
+            <td>${t.total_assigned}</td>
+            <td style="color:#2563eb;font-weight:700;">${t.in_progress}</td>
+            <td style="color:#16a34a;font-weight:700;">${t.completed}</td>
+            <td style="color:#dc2626;font-weight:700;">${t.overdue}</td>
+            <td>${t.completion_rate_pct}%</td>
           </tr>
-        `;
-      }).join('');
-    }
-
-    function filterOverdueTable() {
-      const q = document.getElementById('overdue-search').value.trim().toLowerCase();
-      const rows = cachedOverdueRows.filter(r =>
-        !q ||
-        r.ticket_id.toLowerCase().includes(q) ||
-        r.model_name.toLowerCase().includes(q) ||
-        r.serial_number.toLowerCase().includes(q) ||
-        r.technician_name.toLowerCase().includes(q)
-      );
-
-      const tbody = document.getElementById('overdue-table-body');
-      if (!rows.length) {
-        tbody.innerHTML = '<tr><td colspan="6" class="py-6 text-center text-slate-400">Không có phiếu quá hạn nào khớp điều kiện.</td></tr>';
-        return;
+        `).join('');
       }
 
-      tbody.innerHTML = rows.map(r => `
-        <tr class="hover:bg-slate-50 transition">
-          <td class="py-2.5 px-4 font-mono font-bold text-blue-700">${r.ticket_id}</td>
-          <td class="py-2.5 px-4">
-            <div class="font-semibold text-slate-800">${r.model_name}</div>
-            <div class="text-[11px] font-mono text-slate-400">${r.serial_number}</div>
-          </td>
-          <td class="py-2.5 px-4"><span class="px-2.5 py-1 text-xs font-semibold rounded-full bg-amber-100 text-amber-800">${r.status}</span></td>
-          <td class="py-2.5 px-4 text-slate-700">${r.technician_name}</td>
-          <td class="py-2.5 px-4 font-mono text-xs text-slate-600">${r.promised_return_date}</td>
-          <td class="py-2.5 px-4"><span class="px-2.5 py-1 text-xs font-bold rounded-full bg-rose-100 text-rose-700">+${r.days_overdue} ngày</span></td>
-        </tr>
-      `).join('');
-    }
-
-    async function downloadReport(fmt) {
-      hideErrorBanner();
-      const query = buildQueryParams();
-      const res = await fetch(`/api/v1/dashboard/export?format=${fmt}&${query}`, {
-        headers: getActorHeader()
-      });
-
-      if (!res.ok) {
-        const err = await res.json();
-        showErrorBanner(err.error || 'Không thể xuất báo cáo.');
-        return;
+      const ovBody = document.getElementById('overdueTableBody');
+      if (!data.overdue_tickets_list.length) {
+        ovBody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:#64748b;">Không có phiếu quá hạn trong bộ lọc hiện tại</td></tr>';
+      } else {
+        ovBody.innerHTML = data.overdue_tickets_list.map(o => `
+          <tr>
+            <td><strong style="color:#1e3a8a;">${o.ticket_id}</strong></td>
+            <td>${o.model_name}<br><small style="color:#64748b;">${o.serial_number}</small></td>
+            <td><span class="pill pill-amber">${o.status}</span></td>
+            <td>${o.technician_name}</td>
+            <td>${o.promised_return_date}</td>
+            <td><span class="pill pill-red">+${o.days_overdue} ngày</span></td>
+          </tr>
+        `).join('');
       }
 
-      const blob = await res.blob();
-      const url = window.URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = fmt === 'pdf' ? 'BaoCao_ThongKe_BaoHanh_A4.pdf' : 'BaoCao_ThongKe_BaoHanh.csv';
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      window.URL.revokeObjectURL(url);
+      const stockBody = document.getElementById('stockTableBody');
+      if (!data.low_stock_parts || !data.low_stock_parts.length) {
+        stockBody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:#64748b;">Tất cả linh kiện trong kho đều đạt ngưỡng an toàn</td></tr>';
+      } else {
+        stockBody.innerHTML = data.low_stock_parts.map(p => `
+          <tr>
+            <td><strong>${p.part_code}</strong></td>
+            <td>${p.part_name}</td>
+            <td>${p.unit}</td>
+            <td style="font-weight:700;">${p.stock_quantity}</td>
+            <td>${p.minimum_threshold}</td>
+            <td><span class="pill ${p.stock_status === 'OUT_OF_STOCK' ? 'pill-red' : 'pill-amber'}">${p.stock_status}</span></td>
+          </tr>
+        `).join('');
+      }
+    }
+
+    async function seedData() {
+      const res = await fetch('/api/seed', { method: 'POST' });
+      const data = await res.json();
+      alert(data.message || data.error || 'Đã nạp dữ liệu vào PostgreSQL');
+      await loadFilterOptions();
+      await loadDashboard();
     }
 
     function resetFilters() {
-      ['start_date', 'end_date', 'technician_id', 'status', 'model_name'].forEach(id => {
-        document.getElementById(id).value = '';
-      });
+      document.getElementById('fStart').value = '';
+      document.getElementById('fEnd').value = '';
+      document.getElementById('fTech').value = 'ALL';
+      document.getElementById('fStatus').value = 'ALL';
+      document.getElementById('fModel').value = 'ALL';
       loadDashboard();
     }
 
-    async function seedTicketsCount(count) {
-      await fetch(`/api/v1/dashboard/seed?count=${count}`, { method: 'POST' });
-      loadDashboard();
+    function exportFile(fmt) {
+      window.location.href = `/api/export?format=${fmt}&` + buildQueryParams();
     }
 
-    initFilterOptions().then(loadDashboard);
+    (async () => {
+      await loadFilterOptions();
+      await loadDashboard();
+    })();
   </script>
 </body>
 </html>
@@ -731,69 +595,69 @@ HTML_TEMPLATE = """<!DOCTYPE html>
 
 
 class DashboardRequestHandler(BaseHTTPRequestHandler):
-    def _parse_date(self, val: Optional[str]) -> Optional[date]:
-        return date.fromisoformat(val) if val else None
-
-    def _parse_status(self, val: Optional[str]) -> Optional[TicketStatus]:
-        return TicketStatus(val) if val else None
-
     def _send_json(self, payload: dict, status_code: int = 200) -> None:
-        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        raw = json.dumps(payload, ensure_ascii=False, default=str).encode("utf-8")
         self.send_response(status_code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Content-Length", str(len(raw)))
         self.end_headers()
-        self.wfile.write(body)
+        self.wfile.write(raw)
 
-    def do_POST(self):
+    def _param(self, qs: dict, key: str, default: str | None = None) -> str | None:
+        vals = qs.get(key)
+        return vals[0] if vals else default
+
+    def do_POST(self) -> None:
         parsed = urlparse(self.path)
-        qs = parse_qs(parsed.query)
-        if parsed.path in {"/api/v1/dashboard/seed", "/api/v1/dashboard/seed-5000"}:
-            count = int(qs.get("count", [5000])[0])
-            seed_tickets(REPO, count=count)
-            self._send_json({"message": f"Đã nạp {count} phiếu bảo hành giả lập thành công."})
+        if parsed.path == "/api/seed":
+            try:
+                inserted = seed_postgresql_analytics_data(36)
+                self._send_json(
+                    {"message": f"Đã nạp thành công {inserted} phiếu bảo hành mới vào PostgreSQL!"},
+                    200,
+                )
+            except Exception as exc:
+                self._send_json({"error": str(exc)}, 500)
         else:
-            self._send_json({"error": "Not Found"}, 404)
+            self._send_json({"error": "Endpoint không tồn tại"}, 404)
 
-    def do_GET(self):
+    def do_GET(self) -> None:
         parsed = urlparse(self.path)
         qs = parse_qs(parsed.query)
-        actor_id = self.headers.get("X-User-Id", "USR_ADMIN_01")
+
+        if parsed.path in ("/", "/dashboard"):
+            body = HTML_PAGE.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
 
         try:
-            if parsed.path in {"/", "/dashboard"}:
-                html_bytes = HTML_TEMPLATE.encode("utf-8")
-                self.send_response(200)
-                self.send_header("Content-Type", "text/html; charset=utf-8")
-                self.send_header("Content-Length", str(len(html_bytes)))
-                self.end_headers()
-                self.wfile.write(html_bytes)
+            actor = self._param(qs, "actor_user_id", "USR_ADMIN_01") or "USR_ADMIN_01"
 
-            elif parsed.path == "/api/v1/dashboard/filters":
-                data = DASHBOARD_SERVICE.get_filter_options(actor_id)
-                self._send_json(data)
+            if parsed.path == "/api/options":
+                opts = DASHBOARD_SERVICE.get_filter_options(actor_user_id=actor)
+                self._send_json(opts, 200)
+                return
 
-            elif parsed.path == "/api/v1/dashboard/summary":
-                summary = DASHBOARD_SERVICE.get_dashboard_summary(
-                    actor_user_id=actor_id,
-                    start_date=self._parse_date(qs.get("start_date", [None])[0]),
-                    end_date=self._parse_date(qs.get("end_date", [None])[0]),
-                    technician_id=qs.get("technician_id", [None])[0],
-                    status=self._parse_status(qs.get("status", [None])[0]),
-                    model_name=qs.get("model_name", [None])[0],
-                )
-                self._send_json(summary)
+            kwargs = dict(
+                actor_user_id=actor,
+                start_date=self._param(qs, "start_date"),
+                end_date=self._param(qs, "end_date"),
+                technician_id=self._param(qs, "technician_id"),
+                status=self._param(qs, "status"),
+                model_name=self._param(qs, "model_name"),
+            )
 
-            elif parsed.path == "/api/v1/dashboard/export":
-                fmt = qs.get("format", ["excel"])[0]
-                kwargs = dict(
-                    actor_user_id=actor_id,
-                    start_date=self._parse_date(qs.get("start_date", [None])[0]),
-                    end_date=self._parse_date(qs.get("end_date", [None])[0]),
-                    technician_id=qs.get("technician_id", [None])[0],
-                    status=self._parse_status(qs.get("status", [None])[0]),
-                    model_name=qs.get("model_name", [None])[0],
-                )
+            if parsed.path == "/api/summary":
+                summary = DASHBOARD_SERVICE.get_dashboard_summary(**kwargs)
+                self._send_json(summary, 200)
+                return
+
+            if parsed.path == "/api/export":
+                fmt = (self._param(qs, "format", "csv") or "csv").lower()
                 if fmt == "pdf":
                     stream = DASHBOARD_SERVICE.export_report_pdf(**kwargs)
                     ctype = "application/pdf"
@@ -810,16 +674,17 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
                 self.send_header("Content-Length", str(len(content)))
                 self.end_headers()
                 self.wfile.write(content)
-            else:
-                self._send_json({"error": "Endpoint không tồn tại"}, 404)
+                return
+
+            self._send_json({"error": "Endpoint không tồn tại"}, 404)
 
         except DashboardServiceError as exc:
             self._send_json({"error": str(exc)}, 403)
         except Exception as exc:
-            self._send_json({"error": str(exc)}, 400)
+            self._send_json({"error": f"Lỗi kết nối/truy vấn PostgreSQL: {exc}"}, 500)
 
 
 if __name__ == "__main__":
     server = HTTPServer(("127.0.0.1", 8080), DashboardRequestHandler)
-    print("Warranty Analytics Command Center đang chạy tại: http://127.0.0.1:8080/dashboard")
+    print("Warranty Analytics Command Center (PostgreSQL) đang chạy tại: http://127.0.0.1:8080/dashboard")
     server.serve_forever()
