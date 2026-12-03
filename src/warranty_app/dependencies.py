@@ -1,4 +1,5 @@
 import os
+from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from typing import Iterator
 
@@ -9,20 +10,46 @@ from src.warranty_core import (
     Customer,
     Device,
     InMemoryRepository,
+    InventoryService,
+    MockEmailService,
+    SMTPEmailService,
     PortalService,
+    RepairService,
+    SlaService,
     SimulatedClockService,
+    VietnamClockService,
     TicketService,
     User,
     UserRole,
+    WarrantyService,
 )
 
 from src.warranty_app.config import get_config
 from src.warranty_app.portal_rate_limiter import PortalRateLimiter
 from src.warranty_core.database import get_connection
 from src.warranty_core.postgresql_repository import PostgreSQLRepository
-from src.warranty_core.services.postgresql_ticket_service import (
-    PostgreSQLTicketService
-)
+from src.warranty_core.services.postgresql_ticket_service import PostgreSQLTicketService
+
+
+@dataclass
+class BusinessServices:
+    repository: object
+    ticket: TicketService
+    warranty: WarrantyService
+    repair: RepairService
+    inventory: InventoryService
+    sla: SlaService
+
+
+def build_business_services(repository, clock_service, email_service=None) -> BusinessServices:
+    return BusinessServices(
+        repository=repository,
+        ticket=TicketService(repository, clock_service),
+        warranty=WarrantyService(repository, clock_service),
+        repair=RepairService(repository, clock_service),
+        inventory=InventoryService(repository, clock_service),
+        sla=SlaService(repository, clock_service, email_service or MockEmailService()),
+    )
 
 
 class AppContainer:
@@ -37,6 +64,7 @@ class AppContainer:
         self.clock_service = SimulatedClockService(datetime.now(timezone.utc))
         self.ticket_service = TicketService(self.repository, self.clock_service)
         self.portal_service = PortalService(self.repository)
+        self.email_service = MockEmailService()
         config = get_config()
         self.portal_rate_limiter = PortalRateLimiter(
             max_attempts=config.portal_lookup_max_attempts,
@@ -72,8 +100,32 @@ class AppContainer:
             purchase_date=date(2026, 10, 1),
         )
         self.repository.users[admin.user_id] = admin
+        self.repository.users["USR_TECH_01"] = User(
+            user_id="USR_TECH_01",
+            username="tech1",
+            password_hash="demo_only",
+            full_name="Kỹ thuật viên minh họa 01",
+            role=UserRole.TECHNICIAN,
+            is_active=True,
+        )
+        self.repository.users["USR_TECH_02"] = User(
+            user_id="USR_TECH_02",
+            username="tech2",
+            password_hash="demo_only",
+            full_name="Kỹ thuật viên minh họa 02",
+            role=UserRole.TECHNICIAN,
+            is_active=True,
+        )
         self.repository.customers[customer.customer_id] = customer
         self.repository.devices[device.device_id] = device
+        InventoryService(self.repository, self.clock_service).register_part(
+            admin_user_id=admin.user_id,
+            part_code="DEMO-SSD-512",
+            part_name="SSD NVMe 512GB (dữ liệu minh họa)",
+            unit="cái",
+            initial_stock=20,
+            minimum_threshold=5,
+        )
 
 
 container = AppContainer()
@@ -97,6 +149,27 @@ def get_ticket_service():
     if get_storage_mode() == "postgresql":
         return PostgreSQLTicketService()
     return container.ticket_service
+
+
+def get_business_services() -> Iterator[BusinessServices]:
+    if get_storage_mode() == "memory":
+        yield build_business_services(
+            container.repository,
+            container.clock_service,
+            container.email_service,
+        )
+        return
+
+    try:
+        with get_connection() as connection:
+            repository = PostgreSQLRepository(connection)
+            email_service = SMTPEmailService.from_environment() or MockEmailService()
+            yield build_business_services(repository, VietnamClockService(), email_service)
+    except DatabaseError:
+        raise HTTPException(
+            status_code=503,
+            detail="Dịch vụ bảo hành tạm thời không khả dụng.",
+        ) from None
 
 
 def get_repository() -> InMemoryRepository:
