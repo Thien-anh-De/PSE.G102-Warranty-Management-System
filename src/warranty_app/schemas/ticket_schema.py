@@ -26,6 +26,22 @@ class CreateTicketRequest(BaseModel):
     customer_signature_confirmed: bool = Field(default=False)
 
 
+class FinalizeReturnRequest(BaseModel):
+    admin_user_id: str
+    components_signature_verified: bool
+    test_run_passed: bool
+    customer_accepted: bool
+    seal_verified: bool
+    evidence: Optional[str] = None
+    discrepancy_notes: Optional[str] = None
+
+
+class CancelTicketRequest(BaseModel):
+    admin_user_id: str
+    cancellation_reason: str = Field(..., min_length=1)
+    device_returned_to_customer: bool
+
+
 class StatusChangeLogSchema(BaseModel):
     log_id: str
     from_status: Optional[TicketStatus]

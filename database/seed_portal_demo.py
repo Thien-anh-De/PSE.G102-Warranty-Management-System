@@ -12,6 +12,8 @@ ADMIN_ID = "USR_PORTAL_DEMO"
 CUSTOMER_ID = "CUST_PORTAL_DEMO"
 DEVICE_ID = "DEV_PORTAL_DEMO"
 SECRET_CODE = "HT-SQL-DEMO-001"
+TECHNICIAN_IDS = ("USR_PORTAL_TECH_01", "USR_PORTAL_TECH_02")
+PART_ID = "PRT_PORTAL_DEMO_01"
 
 
 def seed_demo_ticket():
@@ -22,6 +24,18 @@ def seed_demo_ticket():
                VALUES (%s, %s, %s, %s, 'ADMIN') ON CONFLICT (user_id) DO NOTHING""",
             (ADMIN_ID, "portal_demo_admin", "DEMO_ONLY_NO_LOGIN", "Quản trị viên minh họa"),
         )
+        for index, technician_id in enumerate(TECHNICIAN_IDS, start=1):
+            connection.execute(
+                """INSERT INTO users (user_id, username, password_hash, full_name, role, is_active)
+                   VALUES (%s, %s, %s, %s, 'TECHNICIAN', TRUE)
+                   ON CONFLICT (user_id) DO NOTHING""",
+                (
+                    technician_id,
+                    f"portal_demo_tech{index}",
+                    "DEMO_ONLY_NO_LOGIN",
+                    f"Kỹ thuật viên minh họa {index}",
+                ),
+            )
         connection.execute(
             """INSERT INTO customers (customer_id, full_name, phone_number)
                VALUES (%s, %s, %s) ON CONFLICT (customer_id) DO NOTHING""",
@@ -31,6 +45,22 @@ def seed_demo_ticket():
             """INSERT INTO devices (device_id, serial_number, model_name, brand)
                VALUES (%s, %s, %s, %s) ON CONFLICT (device_id) DO NOTHING""",
             (DEVICE_ID, "SN-SQL-DEMO-9900", "Dell XPS 15 9520", "Dell"),
+        )
+        connection.execute(
+            """INSERT INTO spare_parts (
+                   part_id, part_code, part_name, unit, stock_quantity, minimum_threshold
+               ) VALUES (%s, %s, %s, %s, %s, %s)
+               ON CONFLICT (part_id) DO NOTHING""",
+            (PART_ID, "PORTAL-DEMO-SSD", "SSD minh họa", "cái", 20, 5),
+        )
+        connection.execute(
+            """INSERT INTO part_transactions (
+                   transaction_id, part_id, ticket_id, transaction_type, quantity,
+                   performed_by_user_id, reference_note
+               ) VALUES ('TRX_PORTAL_DEMO_INIT', %s, NULL, 'IMPORT', 20, %s,
+                         'Tồn kho dữ liệu minh họa')
+               ON CONFLICT (transaction_id) DO NOTHING""",
+            (PART_ID, ADMIN_ID),
         )
         existing = connection.execute(
             """SELECT ticket_id FROM warranty_tickets
@@ -60,4 +90,7 @@ if __name__ == "__main__":
     print("DỮ LIỆU MINH HỌA ĐÃ LƯU TRONG POSTGRESQL")
     print(f"Mã phiếu: {ticket_id}")
     print(f"Mã tra cứu: {SECRET_CODE}")
+    print(f"Admin demo: {ADMIN_ID}")
+    print(f"Kỹ thuật viên demo: {TECHNICIAN_IDS[0]}, {TECHNICIAN_IDS[1]}")
+    print(f"Linh kiện demo: {PART_ID}")
     print("Dùng lệnh uvicorn trong hướng dẫn để tra cứu từ PostgreSQL.")

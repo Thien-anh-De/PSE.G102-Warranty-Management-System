@@ -33,7 +33,8 @@ class SlaService:
             TicketStatus.WAITING_FOR_RESULT_CHECK
         }
 
-        for ticket in self._repo.tickets.values():
+        tickets = self._repo.list_tickets()
+        for ticket in tickets:
             if ticket.status not in uncompleted_statuses:
                 continue
 
@@ -56,7 +57,7 @@ class SlaService:
                 })
                 visited_ticket_ids.add(ticket.ticket_id)
 
-        for ticket in self._repo.tickets.values():
+        for ticket in tickets:
             if ticket.status not in uncompleted_statuses:
                 continue
             if ticket.ticket_id in visited_ticket_ids:
@@ -88,15 +89,21 @@ class SlaService:
             f"GROUP 1: RED ALERT (Total: {report['total_red_alert']})",
             "------------------------------------------------------------"
         ]
+        devices_by_id = {
+            device.device_id: device for device in self._repo.list_devices()
+        }
+        users_by_id = {
+            user.user_id: user for user in self._repo.list_users()
+        }
 
         if not report["group_1_red_alert"]:
             body_lines.append("  (No tickets in Group 1)")
         else:
             for item in report["group_1_red_alert"]:
                 t = item["ticket"]
-                device = self._repo.devices.get(t.device_id)
+                device = devices_by_id.get(t.device_id)
                 dev_str = f"{device.model_name} (SN: {device.serial_number})" if device else t.device_id
-                tech_user = self._repo.users.get(t.current_technician_id) if t.current_technician_id else None
+                tech_user = users_by_id.get(t.current_technician_id) if t.current_technician_id else None
                 tech_str = tech_user.username if tech_user else "Unassigned"
                 body_lines.append(
                     f"  * Ticket: {t.ticket_id} | Device: {dev_str} | Tech: {tech_str} | "
@@ -112,9 +119,9 @@ class SlaService:
         else:
             for item in report["group_2_attention"]:
                 t = item["ticket"]
-                device = self._repo.devices.get(t.device_id)
+                device = devices_by_id.get(t.device_id)
                 dev_str = f"{device.model_name} (SN: {device.serial_number})" if device else t.device_id
-                tech_user = self._repo.users.get(t.current_technician_id) if t.current_technician_id else None
+                tech_user = users_by_id.get(t.current_technician_id) if t.current_technician_id else None
                 tech_str = tech_user.username if tech_user else "Unassigned"
                 body_lines.append(
                     f"  * Ticket: {t.ticket_id} | Device: {dev_str} | Tech: {tech_str} | "
@@ -123,4 +130,43 @@ class SlaService:
 
         subject = f"[Warranty Alert 08:00] Daily SLA Status Digest - {report_date_str}"
         body_text = "\n".join(body_lines)
-        return self._email.send_email(admin_recipient_email, subject, body_text)
+        sent = self._email.send_email(admin_recipient_email, subject, body_text)
+        messages = self._email.get_sent_messages()
+        last_message = messages[-1] if messages else None
+        email_items = []
+        for group_name, group_items in (
+            ("RED_ALERT", report["group_1_red_alert"]),
+            ("ATTENTION", report["group_2_attention"]),
+        ):
+            for item in group_items:
+                ticket = item["ticket"]
+                device = devices_by_id.get(ticket.device_id)
+                technician = users_by_id.get(ticket.current_technician_id) if ticket.current_technician_id else None
+                device_label = (
+                    f"{device.model_name} (SN: {device.serial_number})"
+                    if device else ticket.device_id
+                )
+                email_items.append({
+                    "ticket_id": ticket.ticket_id,
+                    "sla_group": group_name,
+                    "device_label": device_label,
+                    "technician_label": technician.username if technician else None,
+                    "promised_return_date": ticket.promised_return_date,
+                    "ticket_status": ticket.status.value,
+                    "reason": item["reason"],
+                })
+
+        self._repo.save_sla_email_log(
+            report_date=report["report_date"],
+            recipient=admin_recipient_email,
+            subject=subject,
+            body_text=body_text,
+            total_red_alert=report["total_red_alert"],
+            total_attention=report["total_attention"],
+            send_status="ACCEPTED" if sent else "FAILED",
+            error_message=(last_message.error_message if last_message and not sent else None),
+            generated_at=report["generated_at"],
+            sent_at=(last_message.sent_at if sent and last_message else None),
+            items=email_items,
+        )
+        return sent

@@ -31,11 +31,17 @@ class WarrantyService:
         customer_agreed: bool,
         replacement_device_serial: Optional[str] = None
     ) -> WarrantyAssessment:
-        admin_user = self._repo.users.get(admin_user_id)
-        if not admin_user or admin_user.role != UserRole.ADMIN:
-            raise WarrantyServiceError("Only Admin can evaluate warranty policy.")
+        admin_user = self._repo.get_user(admin_user_id)
+        if not admin_user or not admin_user.is_active or admin_user.role != UserRole.ADMIN:
+            raise WarrantyServiceError("Only active Admin users can evaluate warranty policy.")
 
-        ticket = self._repo.find_ticket_by_id(ticket_id)
+        if incident_date < purchase_date:
+            raise WarrantyServiceError("Incident date cannot be before the device purchase date.")
+
+        if replacement_device_serial is not None:
+            replacement_device_serial = replacement_device_serial.strip() or None
+
+        ticket = self._repo.lock_ticket(ticket_id)
         if not ticket:
             raise WarrantyServiceError(f"Ticket {ticket_id} does not exist.")
 
@@ -87,7 +93,7 @@ class WarrantyService:
             replacement_device_serial=replacement_device_serial,
             created_at=now_dt
         )
-        self._repo.assessments[ticket_id] = assessment
+        self._repo.save_assessment(assessment, assessed_by_user_id=admin_user_id)
 
         if eligibility != WarrantyEligibility.INSUFFICIENT_INFO and (
             resolution != WarrantyResolution.PAID_REPAIR or customer_agreed
@@ -103,5 +109,6 @@ class WarrantyService:
                 reason=f"Warranty assessed: {eligibility.value} - Resolution: {resolution.value}"
             )
             ticket.status_history.append(log)
+            self._repo.save_ticket(ticket)
 
         return assessment
